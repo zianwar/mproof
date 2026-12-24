@@ -44,11 +44,21 @@ def test_extract_feedback_with_crop(tmp_path: Path, capsys) -> None:
                 "status": "open",
             },
             {
+                "id": "c3",
+                "shot_id": "s1",
+                "x": None,
+                "y": None,
+                "rect": {"x": 0.1, "y": 0.2, "w": 0.4, "h": 0.2},
+                "tag": "polish",
+                "note": "Tighten card spacing",
+                "status": "open",
+            },
+            {
                 "id": "c2",
                 "shot_id": "s1",
                 "x": 0.2,
                 "y": 0.2,
-                "tag": "ok",
+                "tag": "polish",
                 "note": "Already fixed",
                 "status": "resolved",
             },
@@ -62,9 +72,10 @@ def test_extract_feedback_with_crop(tmp_path: Path, capsys) -> None:
         assert exc.code == 0
 
     out = json.loads(capsys.readouterr().out)
-    assert len(out["comments"]) == 1
-    assert out["comments"][0]["id"] == "c1"
+    assert len(out["comments"]) == 2
+    assert [c["id"] for c in out["comments"]] == ["c1", "c3"]
     assert Path(out["comments"][0]["crop_path"]).is_file()
+    assert Path(out["comments"][1]["crop_path"]).is_file()
 
 
 def test_publish_invokes_cf_r2_objects_put_with_content_type(tmp_path: Path, capsys) -> None:

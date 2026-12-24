@@ -113,7 +113,7 @@ mproof capture --current --name "paywall-sheet" --scale standard --append 202612
 ### 5. Human review → agent feedback loop
 
 1. Open `.mproof/<run-id>/index.html` in your browser (or share a deep link like `index.html?shot=<shot-id>`).
-2. Click any screenshot to open the lightbox, click anywhere on the image to drop a numbered pin (`fix`, `polish`, `copy`, or `ok`), and add your note.
+2. Click any screenshot to open the lightbox, click to drop a pin or press-and-drag to draw a rectangle area, choose **🐛 Fix** or **✨ Polish**, and add your note (`Esc` clears the active selection first, then closes the lightbox).
 3. Click **Save HTML** (downloads `index.html` with your comments embedded) or **Copy Feedback JSON**.
 
 ![Lightbox review modal with pinned feedback](docs/images/gallery-lightbox.png)

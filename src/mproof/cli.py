@@ -12,7 +12,7 @@ from typing import Any
 
 from mproof.autoscale import determine_auto_scale
 from mproof.html_bundle import extract_section, write_html_bundle
-from mproof.imaging import build_contact_sheet, compute_diff, crop_pin_patch
+from mproof.imaging import build_contact_sheet, compute_diff, crop_pin_patch, crop_rect_patch
 from mproof.publish import publish_run
 from mproof.remote import fetch_remote_run, is_run_url
 from mproof.simctl import capture_shots, detect_bundle_id, parse_shot_spec, resolve_devices
@@ -221,7 +221,9 @@ def _cmd_extract(args: argparse.Namespace) -> int:
             shots_by_id = {s["id"]: s for s in manifest.get("shots", [])}
             fallback_dir = out_dir / fb.get("run_id", manifest["run_id"])
             for c in comments:
-                if c.get("x") is None or c.get("y") is None:
+                has_rect = isinstance(c.get("rect"), dict)
+                has_pin = c.get("x") is not None and c.get("y") is not None
+                if not has_rect and not has_pin:
                     continue
                 shot = shots_by_id.get(c.get("shot_id", ""))
                 if not shot:
@@ -232,7 +234,10 @@ def _cmd_extract(args: argparse.Namespace) -> int:
                 if not img_path.is_file():
                     continue
                 crop_out = run_dir / "images" / "crops" / f"{c['id']}-{shot['id']}.png"
-                crop_pin_patch(img_path, float(c["x"]), float(c["y"]), crop_out)
+                if has_rect:
+                    crop_rect_patch(img_path, c["rect"], crop_out)
+                else:
+                    crop_pin_patch(img_path, float(c["x"]), float(c["y"]), crop_out)
                 c["crop_path"] = str(crop_out)
 
         _emit({"run_id": fb.get("run_id", manifest["run_id"]), "comments": comments})

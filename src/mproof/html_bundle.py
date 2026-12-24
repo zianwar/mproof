@@ -129,9 +129,30 @@ _HTML_TEMPLATE = """<!doctype html>
     border: 2px solid #fff; box-shadow: 0 2px 6px rgba(0,0,0,0.45); pointer-events: none;
   }
   .pin.tag-polish { background: var(--info); }
-  .pin.tag-copy { background: var(--warn); color: #111; }
-  .pin.tag-ok { background: var(--accent); color: #052e16; }
   .pin.resolved { opacity: 0.45; }
+  .rect-box {
+    position: absolute; border: 2px solid var(--danger);
+    background: rgba(239,68,68,0.14); border-radius: 4px; pointer-events: none;
+  }
+  .rect-box.tag-polish { border-color: var(--info); background: rgba(59,130,246,0.14); }
+  .rect-box.pending { border-style: dashed; border-color: #fff; background: rgba(255,255,255,0.14); }
+  .rect-box.resolved { opacity: 0.4; }
+  .rect-badge {
+    position: absolute; top: -10px; left: -10px;
+    width: 20px; height: 20px; border-radius: 50%;
+    background: var(--danger); color: #fff; font-size: 10px; font-weight: 700;
+    display: flex; align-items: center; justify-content: center;
+    border: 2px solid #fff; box-shadow: 0 2px 6px rgba(0,0,0,0.45);
+  }
+  .rect-box.tag-polish .rect-badge { background: var(--info); }
+  .tag-row { display: grid; grid-template-columns: 1fr 1fr; gap: 8px; }
+  .tag-btn {
+    display: flex; align-items: center; justify-content: center; gap: 6px;
+    padding: 7px 10px; font-size: 12px; font-weight: 600;
+    background: var(--bg); color: var(--muted); border: 1px solid var(--border); border-radius: 8px;
+  }
+  .tag-btn.active[data-tag="fix"] { background: rgba(239,68,68,0.16); color: #fca5a5; border-color: var(--danger); }
+  .tag-btn.active[data-tag="polish"] { background: rgba(59,130,246,0.16); color: #93c5fd; border-color: var(--info); }
   .card-foot { padding: 8px 12px; display: flex; justify-content: space-between; align-items: center; font-size: 11px; color: var(--muted); }
   .diff-pill { color: #fca5a5; font-weight: 600; }
   .modal {
@@ -207,18 +228,16 @@ _HTML_TEMPLATE = """<!doctype html>
       <div class="compare-line" id="compare-line" style="display:none"></div>
       <div id="modal-pins"></div>
     </div>
-    <div style="font-size:11px;color:var(--muted);margin-top:8px">Click anywhere on the screenshot to drop a comment pin.</div>
+    <div style="font-size:11px;color:var(--muted);margin-top:8px">Click to pin, or press and drag to select an area. Esc clears selection, then closes.</div>
   </div>
   <aside class="sidebar">
     <h2>Feedback</h2>
     <div class="comment-form">
-      <div style="font-size:11px;color:var(--muted)" id="pin-coord-label">Shot-level note (or click screenshot to pin)</div>
-      <select id="comment-tag">
-        <option value="fix">fix</option>
-        <option value="polish">polish</option>
-        <option value="copy">copy</option>
-        <option value="ok">ok</option>
-      </select>
+      <div style="font-size:11px;color:var(--muted)" id="pin-coord-label">Shot-level note (click to pin or drag area)</div>
+      <div class="tag-row" id="tag-row">
+        <button type="button" class="tag-btn active" data-tag="fix">🐛 Fix</button>
+        <button type="button" class="tag-btn" data-tag="polish">✨ Polish</button>
+      </div>
       <textarea id="comment-note" rows="3" placeholder="Describe what to adjust..."></textarea>
       <button class="primary" id="btn-add-comment">Add Comment</button>
     </div>
@@ -247,9 +266,13 @@ _HTML_TEMPLATE = """<!doctype html>
   } catch {}
   if (!Array.isArray(feedback.comments)) feedback.comments = [];
 
+  const TAG_EMOJI = { fix: "🐛", polish: "✨" };
   let activeFilter = "all";
   let activeShot = null;
+  let activeTag = "fix";
   let pendingPin = null;
+  let pendingRect = null;
+  let dragStart = null;
   let viewMode = "current";
 
   const el = (id) => document.getElementById(id);
@@ -310,8 +333,18 @@ _HTML_TEMPLATE = """<!doctype html>
       card.className = "card";
       const shotComments = feedback.comments.filter((c) => c.shot_id === shot.id);
       const pinsHtml = shotComments
-        .filter((c) => c.x !== null && c.y !== null)
-        .map((c) => `<div class="pin tag-${c.tag} ${c.status === "resolved" ? "resolved" : ""}" style="left:${(c.x * 100).toFixed(2)}%;top:${(c.y * 100).toFixed(2)}%">${String(c.id).replace(/^c/, "")}</div>`)
+        .map((c) => {
+          const num = String(c.id).replace(/^c/, "");
+          const res = c.status === "resolved" ? "resolved" : "";
+          if (c.rect) {
+            const r = c.rect;
+            return `<div class="rect-box tag-${c.tag} ${res}" style="left:${(r.x * 100).toFixed(2)}%;top:${(r.y * 100).toFixed(2)}%;width:${(r.w * 100).toFixed(2)}%;height:${(r.h * 100).toFixed(2)}%"><div class="rect-badge">${num}</div></div>`;
+          }
+          if (c.x !== null && c.y !== null && c.x !== undefined && c.y !== undefined) {
+            return `<div class="pin tag-${c.tag} ${res}" style="left:${(c.x * 100).toFixed(2)}%;top:${(c.y * 100).toFixed(2)}%">${num}</div>`;
+          }
+          return "";
+        })
         .join("");
       const diffBadge = typeof shot.diff_pct === "number" && shot.diff_pct > 0
         ? `<span class="diff-pill">${shot.diff_pct}% diff</span>` : "";
@@ -361,16 +394,38 @@ _HTML_TEMPLATE = """<!doctype html>
     const box = el("modal-pins");
     box.innerHTML = "";
     if (!activeShot) return;
-    const list = feedback.comments.filter((c) => c.shot_id === activeShot.id && c.x !== null && c.y !== null);
+    const list = feedback.comments.filter((c) => c.shot_id === activeShot.id);
     for (const c of list) {
-      const p = document.createElement("div");
-      p.className = `pin tag-${c.tag} ${c.status === "resolved" ? "resolved" : ""}`;
-      p.style.left = (c.x * 100).toFixed(2) + "%";
-      p.style.top = (c.y * 100).toFixed(2) + "%";
-      p.textContent = String(c.id).replace(/^c/, "");
-      box.appendChild(p);
+      const num = String(c.id).replace(/^c/, "");
+      const res = c.status === "resolved" ? "resolved" : "";
+      if (c.rect) {
+        const r = c.rect;
+        const d = document.createElement("div");
+        d.className = `rect-box tag-${c.tag} ${res}`;
+        d.style.left = (r.x * 100).toFixed(2) + "%";
+        d.style.top = (r.y * 100).toFixed(2) + "%";
+        d.style.width = (r.w * 100).toFixed(2) + "%";
+        d.style.height = (r.h * 100).toFixed(2) + "%";
+        d.innerHTML = `<div class="rect-badge">${num}</div>`;
+        box.appendChild(d);
+      } else if (c.x !== null && c.y !== null && c.x !== undefined && c.y !== undefined) {
+        const p = document.createElement("div");
+        p.className = `pin tag-${c.tag} ${res}`;
+        p.style.left = (c.x * 100).toFixed(2) + "%";
+        p.style.top = (c.y * 100).toFixed(2) + "%";
+        p.textContent = num;
+        box.appendChild(p);
+      }
     }
-    if (pendingPin) {
+    if (pendingRect) {
+      const d = document.createElement("div");
+      d.className = "rect-box pending";
+      d.style.left = (pendingRect.x * 100).toFixed(2) + "%";
+      d.style.top = (pendingRect.y * 100).toFixed(2) + "%";
+      d.style.width = (pendingRect.w * 100).toFixed(2) + "%";
+      d.style.height = (pendingRect.h * 100).toFixed(2) + "%";
+      box.appendChild(d);
+    } else if (pendingPin) {
       const p = document.createElement("div");
       p.className = "pin";
       p.style.background = "#ffffff";
@@ -380,6 +435,14 @@ _HTML_TEMPLATE = """<!doctype html>
       p.textContent = "+";
       box.appendChild(p);
     }
+  }
+
+  function clearPendingSelection() {
+    pendingPin = null;
+    pendingRect = null;
+    dragStart = null;
+    el("pin-coord-label").textContent = "Shot-level note (click to pin or drag area)";
+    renderModalPins();
   }
 
   function renderComments() {
@@ -394,10 +457,15 @@ _HTML_TEMPLATE = """<!doctype html>
     for (const c of items) {
       const div = document.createElement("div");
       div.className = "comment-item";
-      const coord = (c.x !== null && c.y !== null) ? `(${c.x.toFixed(2)}, ${c.y.toFixed(2)})` : "shot";
+      const emoji = TAG_EMOJI[c.tag] || "🐛";
+      const loc = c.rect
+        ? `area ${(c.rect.w * 100).toFixed(0)}%×${(c.rect.h * 100).toFixed(0)}%`
+        : (c.x !== null && c.y !== null && c.x !== undefined && c.y !== undefined)
+          ? `(${c.x.toFixed(2)}, ${c.y.toFixed(2)})`
+          : "shot";
       div.innerHTML = `
         <div class="comment-head">
-          <span><strong>#${c.id}</strong> · ${c.tag} · ${coord}</span>
+          <span><strong>#${c.id}</strong> ${emoji} · ${loc}</span>
           <span>
             <button data-act="toggle">${c.status === "resolved" ? "Reopen" : "Resolve"}</button>
             <button data-act="del">×</button>
@@ -419,10 +487,9 @@ _HTML_TEMPLATE = """<!doctype html>
 
   function openModal(shot) {
     activeShot = shot;
-    pendingPin = null;
+    clearPendingSelection();
     viewMode = "current";
     el("modal-title").textContent = `${shot.name} · ${shot.device} · ${shot.variant}`;
-    el("pin-coord-label").textContent = "Shot-level note (or click screenshot to pin)";
     el("btn-view-compare").style.display = shot.baseline_image ? "inline-block" : "none";
     el("btn-view-diff").style.display = shot.diff_image ? "inline-block" : "none";
     el("modal").classList.add("open");
@@ -433,7 +500,7 @@ _HTML_TEMPLATE = """<!doctype html>
   function closeModal() {
     el("modal").classList.remove("open");
     activeShot = null;
-    pendingPin = null;
+    clearPendingSelection();
   }
 
   el("btn-close").onclick = closeModal;
@@ -442,15 +509,74 @@ _HTML_TEMPLATE = """<!doctype html>
   el("btn-view-diff").onclick = () => { viewMode = "diff"; updateModalView(); };
   el("compare-slider").oninput = updateModalView;
 
-  el("canvas-box").onclick = (e) => {
+  for (const btn of document.querySelectorAll("#tag-row .tag-btn")) {
+    btn.onclick = () => {
+      activeTag = btn.dataset.tag;
+      for (const b of document.querySelectorAll("#tag-row .tag-btn")) {
+        b.classList.toggle("active", b === btn);
+      }
+    };
+  }
+
+  function normPoint(e) {
     const img = el("modal-img");
     const rect = img.getBoundingClientRect();
-    if (!rect.width || !rect.height) return;
-    const x = Math.max(0, Math.min(1, (e.clientX - rect.left) / rect.width));
-    const y = Math.max(0, Math.min(1, (e.clientY - rect.top) / rect.height));
-    pendingPin = { x: Number(x.toFixed(4)), y: Number(y.toFixed(4)) };
-    el("pin-coord-label").textContent = `Pinned at (${pendingPin.x.toFixed(2)}, ${pendingPin.y.toFixed(2)})`;
-    renderModalPins();
+    if (!rect.width || !rect.height) return null;
+    return {
+      x: Math.max(0, Math.min(1, (e.clientX - rect.left) / rect.width)),
+      y: Math.max(0, Math.min(1, (e.clientY - rect.top) / rect.height)),
+      px: e.clientX,
+      py: e.clientY,
+    };
+  }
+
+  const canvasBox = el("canvas-box");
+  canvasBox.onpointerdown = (e) => {
+    if (e.button !== 0) return;
+    const pt = normPoint(e);
+    if (!pt) return;
+    e.preventDefault();
+    canvasBox.setPointerCapture(e.pointerId);
+    dragStart = pt;
+    pendingPin = null;
+    pendingRect = null;
+  };
+
+  canvasBox.onpointermove = (e) => {
+    if (!dragStart) return;
+    const pt = normPoint(e);
+    if (!pt) return;
+    const dx = Math.abs(pt.px - dragStart.px);
+    const dy = Math.abs(pt.py - dragStart.py);
+    if (dx >= 6 || dy >= 6) {
+      const x = Math.min(dragStart.x, pt.x);
+      const y = Math.min(dragStart.y, pt.y);
+      const w = Math.abs(pt.x - dragStart.x);
+      const h = Math.abs(pt.y - dragStart.y);
+      pendingRect = {
+        x: Number(x.toFixed(4)),
+        y: Number(y.toFixed(4)),
+        w: Number(w.toFixed(4)),
+        h: Number(h.toFixed(4)),
+      };
+      pendingPin = null;
+      el("pin-coord-label").textContent = `Selected area (${(w * 100).toFixed(0)}% × ${(h * 100).toFixed(0)}%)`;
+      renderModalPins();
+    }
+  };
+
+  canvasBox.onpointerup = (e) => {
+    if (!dragStart) return;
+    const pt = normPoint(e) || dragStart;
+    const dx = Math.abs(pt.px - dragStart.px);
+    const dy = Math.abs(pt.py - dragStart.py);
+    if (dx < 6 && dy < 6) {
+      pendingPin = { x: Number(pt.x.toFixed(4)), y: Number(pt.y.toFixed(4)) };
+      pendingRect = null;
+      el("pin-coord-label").textContent = `Pinned at (${pendingPin.x.toFixed(2)}, ${pendingPin.y.toFixed(2)})`;
+      renderModalPins();
+    }
+    dragStart = null;
     el("comment-note").focus();
   };
 
@@ -458,18 +584,19 @@ _HTML_TEMPLATE = """<!doctype html>
     if (!activeShot) return;
     const note = el("comment-note").value.trim();
     if (!note) return;
-    feedback.comments.push({
+    const entry = {
       id: nextId(),
       shot_id: activeShot.id,
       x: pendingPin ? pendingPin.x : null,
       y: pendingPin ? pendingPin.y : null,
-      tag: el("comment-tag").value,
+      rect: pendingRect ? { ...pendingRect } : null,
+      tag: activeTag,
       note,
       status: "open",
-    });
+    };
+    feedback.comments.push(entry);
     el("comment-note").value = "";
-    pendingPin = null;
-    el("pin-coord-label").textContent = "Shot-level note (or click screenshot to pin)";
+    clearPendingSelection();
     persist(); renderComments(); renderModalPins(); renderGrid();
   };
 
@@ -495,7 +622,14 @@ _HTML_TEMPLATE = """<!doctype html>
     toast("Saved index.html with embedded feedback");
   };
 
-  document.addEventListener("keydown", (e) => { if (e.key === "Escape") closeModal(); });
+  document.addEventListener("keydown", (e) => {
+    if (e.key !== "Escape" || !activeShot) return;
+    if (pendingPin || pendingRect) {
+      clearPendingSelection();
+    } else {
+      closeModal();
+    }
+  });
 
   el("run-id-badge").textContent = manifest.run_id;
   el("scale-badge").textContent = `scale: ${manifest.scale}`;

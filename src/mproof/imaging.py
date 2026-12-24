@@ -175,3 +175,39 @@ def crop_pin_patch(
         out_path.parent.mkdir(parents=True, exist_ok=True)
         patch.save(out_path, format="PNG", optimize=True)
     return out_path
+
+
+def crop_rect_patch(
+    image_path: Path,
+    rect: dict[str, float],
+    out_path: Path,
+    pad: int = 40,
+) -> Path:
+    with Image.open(image_path) as im:
+        rgb = im.convert("RGB")
+        w, h = rgb.size
+        rx0 = int(max(0.0, min(1.0, float(rect["x"]))) * w)
+        ry0 = int(max(0.0, min(1.0, float(rect["y"]))) * h)
+        rx1 = int(max(0.0, min(1.0, float(rect["x"]) + float(rect["w"]))) * w)
+        ry1 = int(max(0.0, min(1.0, float(rect["y"]) + float(rect["h"]))) * h)
+        if rx1 <= rx0:
+            rx1 = min(w, rx0 + 1)
+        if ry1 <= ry0:
+            ry1 = min(h, ry0 + 1)
+
+        left = max(0, rx0 - pad)
+        top = max(0, ry0 - pad)
+        right = min(w, rx1 + pad)
+        bottom = min(h, ry1 + pad)
+
+        patch = rgb.crop((left, top, right, bottom))
+        draw = ImageDraw.Draw(patch)
+        draw.rectangle(
+            (rx0 - left, ry0 - top, rx1 - left, ry1 - top),
+            outline=(239, 68, 68),
+            width=3,
+        )
+
+        out_path.parent.mkdir(parents=True, exist_ok=True)
+        patch.save(out_path, format="PNG", optimize=True)
+    return out_path

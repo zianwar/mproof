@@ -7,6 +7,7 @@ from mproof.imaging import (
     compute_diff,
     convert_shot,
     crop_pin_patch,
+    crop_rect_patch,
     frames_differ_pct,
     is_likely_blank,
 )
@@ -96,3 +97,12 @@ def test_crop_pin_patch(tmp_path: Path) -> None:
     assert out.is_file()
     with Image.open(out) as im:
         assert im.size == (200, 200)
+
+
+def test_crop_rect_patch(tmp_path: Path) -> None:
+    src = _make_png(tmp_path / "src.png", (30, 60, 90), size=(600, 900))
+    out = tmp_path / "crops" / "r1.png"
+    crop_rect_patch(src, {"x": 0.2, "y": 0.2, "w": 0.3, "h": 0.2}, out, pad=20)
+    assert out.is_file()
+    with Image.open(out) as im:
+        assert im.size == (220, 220)
