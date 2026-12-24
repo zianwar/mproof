@@ -34,7 +34,7 @@
 - Editable global CLI works:
   `mproof --help`
 - When modifying `simctl.py`, `imaging.py`, `html_bundle.py`, or `cli.py` capture paths, run a quick live smoke test against a booted iOS Simulator and remove any temporary `.mproof/` output afterward.
-- When modifying `src/mproof/ui/*`, verify the rendered gallery (grid + lightbox + Save HTML) and note that `mproof publish-ui` is needed to update the live hosted UI bundle.
+- When modifying `src/mproof/ui/*`, verify the rendered gallery (grid + lightbox + Save HTML) and run `mproof publish-ui` to publish the updated static UI bundle to Cloudflare R2 (`https://proofs.example.com/ui/latest`).
 
 ## Hard Boundaries
-- Confirm with the user before publishing to live Cloudflare R2 buckets (`mproof publish` / `mproof publish-ui`) or pushing to GitHub.
+- Confirm with the user before publishing run bundles to live Cloudflare R2 buckets (`mproof publish`) or pushing to GitHub. (`mproof publish-ui` is pre-authorized whenever `src/mproof/ui/*` is updated.)
