@@ -1,4 +1,4 @@
-"""Remote run-URL parsing and local caching for mproof bundles."""
+"""Remote run-URL parsing and lazy local caching for mproof bundles."""
 
 from __future__ import annotations
 
@@ -55,7 +55,18 @@ def _download_file(url: str, dest: Path, timeout: float = 20.0) -> None:
     tmp.replace(dest)
 
 
-def _safe_relative_assets(manifest: dict[str, Any]) -> list[str]:
+def _filter_safe_rel_paths(paths: list[str]) -> list[str]:
+    safe: list[str] = []
+    seen: set[str] = set()
+    for rel in paths:
+        if not rel or rel in seen or rel.startswith("/") or ".." in Path(rel).parts:
+            continue
+        seen.add(rel)
+        safe.append(rel)
+    return safe
+
+
+def _all_manifest_assets(manifest: dict[str, Any]) -> list[str]:
     candidates: list[str] = []
     sheet = manifest.get("sheet")
     if isinstance(sheet, str) and sheet:
@@ -65,41 +76,47 @@ def _safe_relative_assets(manifest: dict[str, Any]) -> list[str]:
             val = shot.get(key)
             if isinstance(val, str) and val:
                 candidates.append(val)
-
-    safe: list[str] = []
-    seen: set[str] = set()
-    for rel in candidates:
-        if rel in seen or rel.startswith("/") or ".." in Path(rel).parts:
-            continue
-        seen.add(rel)
-        safe.append(rel)
-    return safe
+    return _filter_safe_rel_paths(candidates)
 
 
-def fetch_remote_run(url: str, out_dir: Path, timeout: float = 20.0) -> tuple[Path, Path]:
-    """Ensure a remote run URL is cached locally under out_dir/<run-id>/."""
+def fetch_remote_html(url: str, out_dir: Path, timeout: float = 20.0) -> tuple[Path, Path, str]:
+    """Download only index.html (~1 KB) for a remote run URL if not already cached locally."""
     run_id, html_url, base_url = parse_run_url(url)
     run_dir = out_dir / run_id
     local_html = run_dir / "index.html"
-
     if not local_html.is_file():
         _download_file(html_url, local_html, timeout=timeout)
+    return local_html, run_dir, base_url
 
-    manifest = extract_section(local_html, "mproof-manifest")
-    missing_assets: list[tuple[str, Path]] = []
-    for rel in _safe_relative_assets(manifest):
+
+def ensure_remote_assets(
+    base_url: str,
+    run_dir: Path,
+    rel_paths: list[str],
+    timeout: float = 20.0,
+) -> None:
+    """Download only the specified missing relative asset files in parallel."""
+    missing: list[tuple[str, Path]] = []
+    for rel in _filter_safe_rel_paths(rel_paths):
         dest = run_dir / rel
         if not dest.is_file():
-            asset_url = urllib.parse.urljoin(base_url, rel)
-            missing_assets.append((asset_url, dest))
+            missing.append((urllib.parse.urljoin(base_url, rel), dest))
 
-    if missing_assets:
-        with ThreadPoolExecutor(max_workers=min(6, len(missing_assets))) as pool:
-            futures = [
-                pool.submit(_download_file, asset_url, dest, timeout)
-                for asset_url, dest in missing_assets
-            ]
-            for future in as_completed(futures):
-                future.result()
+    if not missing:
+        return
 
+    with ThreadPoolExecutor(max_workers=min(6, len(missing))) as pool:
+        futures = [
+            pool.submit(_download_file, asset_url, dest, timeout)
+            for asset_url, dest in missing
+        ]
+        for future in as_completed(futures):
+            future.result()
+
+
+def fetch_remote_run(url: str, out_dir: Path, timeout: float = 20.0) -> tuple[Path, Path]:
+    """Download index.html plus all manifest assets for a remote run URL."""
+    local_html, run_dir, base_url = fetch_remote_html(url, out_dir, timeout=timeout)
+    manifest = extract_section(local_html, "mproof-manifest")
+    ensure_remote_assets(base_url, run_dir, _all_manifest_assets(manifest), timeout=timeout)
     return local_html, run_dir

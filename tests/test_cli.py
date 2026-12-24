@@ -119,3 +119,33 @@ def test_publish_invokes_cf_r2_objects_put_with_content_type(tmp_path: Path, cap
     assert all(c[:4] == ["cf", "r2", "objects", "put"] for c in calls)
     assert all("--bucket-name" in c and "my-bucket" in c for c in calls)
     assert all("--content-type" in c for c in calls)
+
+
+def test_publish_ui_uploads_static_bundle(capsys) -> None:
+    calls: list[list[str]] = []
+
+    def fake_run(cmd, capture_output, text):
+        calls.append(cmd)
+        class R:
+            returncode = 0
+            stdout = ""
+            stderr = ""
+        return R()
+
+    with patch("mproof.publish.subprocess.run", side_effect=fake_run):
+        try:
+            main([
+                "publish-ui",
+                "--bucket",
+                "my-proofs",
+                "--public-url",
+                "https://proofs.example.com",
+            ])
+        except SystemExit as exc:
+            assert exc.code == 0
+
+    out = json.loads(capsys.readouterr().out)
+    assert out["ui_url"] == "https://proofs.example.com/ui/latest"
+    assert out["uploaded"] == 2
+    assert out["files"] == ["ui/latest/mproof.css", "ui/latest/mproof.js"]
+    assert all(c[:4] == ["cf", "r2", "objects", "put"] for c in calls)

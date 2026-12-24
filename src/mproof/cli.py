@@ -13,8 +13,8 @@ from typing import Any
 from mproof.autoscale import determine_auto_scale
 from mproof.html_bundle import extract_section, write_html_bundle
 from mproof.imaging import build_contact_sheet, compute_diff, crop_pin_patch, crop_rect_patch
-from mproof.publish import publish_run
-from mproof.remote import fetch_remote_run, is_run_url
+from mproof.publish import publish_run, publish_ui
+from mproof.remote import ensure_remote_assets, fetch_remote_html, fetch_remote_run, is_run_url
 from mproof.simctl import capture_shots, detect_bundle_id, parse_shot_spec, resolve_devices
 
 SCALE_DEFAULTS: dict[str, tuple[str, list[str]]] = {
@@ -32,18 +32,18 @@ def _make_run_id() -> str:
     return datetime.now(timezone.utc).strftime("%Y%m%d-%H%M%S")
 
 
-def _resolve_target_html(target: str, out_dir: Path) -> tuple[Path, Path]:
+def _resolve_target_html(target: str, out_dir: Path) -> tuple[Path, Path, str | None]:
     if is_run_url(target):
-        return fetch_remote_run(target, out_dir)
+        return fetch_remote_html(target, out_dir)
     candidate = Path(target)
     if candidate.is_file():
-        return candidate, candidate.parent
+        return candidate, candidate.parent, None
     if candidate.is_dir() and (candidate / "index.html").is_file():
-        return candidate / "index.html", candidate
+        return candidate / "index.html", candidate, None
     run_dir = out_dir / target
     html_path = run_dir / "index.html"
     if html_path.is_file():
-        return html_path, run_dir
+        return html_path, run_dir, None
     raise FileNotFoundError(f"Could not locate mproof HTML for '{target}'.")
 
 
@@ -125,9 +125,16 @@ def _cmd_capture(args: argparse.Namespace) -> int:
 
     diff_summary: dict[str, float] = {}
     if args.baseline:
-        base_html, base_dir = _resolve_target_html(args.baseline, out_dir)
+        base_html, base_dir, base_url = _resolve_target_html(args.baseline, out_dir)
         base_manifest = extract_section(base_html, "mproof-manifest")
         base_by_id = {s["id"]: s for s in base_manifest.get("shots", [])}
+        if base_url:
+            needed = [
+                base_by_id[s["id"]]["image"]
+                for s in captured
+                if s["id"] in base_by_id and base_by_id[s["id"]].get("image")
+            ]
+            ensure_remote_assets(base_url, base_dir, needed)
         for shot in captured:
             base_shot = base_by_id.get(shot["id"])
             if not base_shot:
@@ -164,7 +171,8 @@ def _cmd_capture(args: argparse.Namespace) -> int:
         "sheet": sheet_rel,
         "shots": all_shots,
     }
-    html_path = write_html_bundle(run_dir, manifest, feedback=existing_feedback)
+    ui_url = None if args.inline_ui else (args.ui_url or os.environ.get("MPROOF_UI_URL") or None)
+    html_path = write_html_bundle(run_dir, manifest, feedback=existing_feedback, ui_url=ui_url)
 
     url: str | None = None
     if args.publish:
@@ -194,11 +202,13 @@ def _cmd_capture(args: argparse.Namespace) -> int:
 
 def _cmd_extract(args: argparse.Namespace) -> int:
     out_dir = Path(args.out_dir)
-    html_path, run_dir = _resolve_target_html(args.target, out_dir)
+    html_path, run_dir, base_url = _resolve_target_html(args.target, out_dir)
     manifest = extract_section(html_path, "mproof-manifest")
 
     if args.sheet:
         sheet_rel = manifest.get("sheet", "")
+        if base_url and sheet_rel:
+            ensure_remote_assets(base_url, run_dir, [sheet_rel])
         _emit({"run_id": manifest["run_id"], "sheet": str(run_dir / sheet_rel) if sheet_rel else None})
         return 0
 
@@ -206,6 +216,8 @@ def _cmd_extract(args: argparse.Namespace) -> int:
         match = next((s for s in manifest.get("shots", []) if s["id"] == args.shot), None)
         if match is None:
             raise RuntimeError(f"Shot '{args.shot}' not found in {manifest['run_id']}.")
+        if base_url and match.get("image"):
+            ensure_remote_assets(base_url, run_dir, [match["image"]])
         result = dict(match)
         result["image_path"] = str(run_dir / match["image"])
         _emit(result)
@@ -219,6 +231,15 @@ def _cmd_extract(args: argparse.Namespace) -> int:
 
         if args.crop:
             shots_by_id = {s["id"]: s for s in manifest.get("shots", [])}
+            if base_url:
+                needed_imgs = [
+                    shots_by_id[c["shot_id"]]["image"]
+                    for c in comments
+                    if (isinstance(c.get("rect"), dict) or (c.get("x") is not None and c.get("y") is not None))
+                    and c.get("shot_id") in shots_by_id
+                    and shots_by_id[c["shot_id"]].get("image")
+                ]
+                ensure_remote_assets(base_url, run_dir, needed_imgs)
             fallback_dir = out_dir / fb.get("run_id", manifest["run_id"])
             for c in comments:
                 has_rect = isinstance(c.get("rect"), dict)
@@ -250,7 +271,7 @@ def _cmd_extract(args: argparse.Namespace) -> int:
 
 def _cmd_publish(args: argparse.Namespace) -> int:
     out_dir = Path(args.out_dir)
-    _, run_dir = _resolve_target_html(args.target, out_dir)
+    _, run_dir, _ = _resolve_target_html(args.target, out_dir)
     bucket = args.bucket or os.environ.get("MPROOF_R2_BUCKET", "")
     public_url = args.public_url or os.environ.get("MPROOF_R2_PUBLIC_URL", "")
     prefix = args.prefix or os.environ.get("MPROOF_R2_PREFIX", "")
@@ -259,6 +280,18 @@ def _cmd_publish(args: argparse.Namespace) -> int:
             "Publishing requires --bucket/--public-url or MPROOF_R2_BUCKET/MPROOF_R2_PUBLIC_URL."
         )
     _emit(publish_run(run_dir, bucket=bucket, public_url=public_url, prefix=prefix))
+    return 0
+
+
+def _cmd_publish_ui(args: argparse.Namespace) -> int:
+    bucket = args.bucket or os.environ.get("MPROOF_R2_BUCKET", "")
+    public_url = args.public_url or os.environ.get("MPROOF_R2_PUBLIC_URL", "")
+    prefix = args.prefix if args.prefix is not None else "ui/latest"
+    if not bucket or not public_url:
+        raise RuntimeError(
+            "Publishing UI requires --bucket/--public-url or MPROOF_R2_BUCKET/MPROOF_R2_PUBLIC_URL."
+        )
+    _emit(publish_ui(bucket=bucket, public_url=public_url, prefix=prefix))
     return 0
 
 
@@ -282,6 +315,8 @@ def build_parser() -> argparse.ArgumentParser:
     cap.add_argument("--wait-ui", type=float, default=0.9)
     cap.add_argument("--keep-status-bar", action="store_true")
     cap.add_argument("--lossless", action="store_true")
+    cap.add_argument("--ui-url", help="Hosted UI base URL (default: MPROOF_UI_URL env var)")
+    cap.add_argument("--inline-ui", action="store_true", help="Inline CSS/JS for offline single-file HTML")
     cap.add_argument("--publish", action="store_true")
     cap.add_argument("--r2-bucket")
     cap.add_argument("--r2-url")
@@ -306,6 +341,12 @@ def build_parser() -> argparse.ArgumentParser:
     pub.add_argument("--public-url")
     pub.add_argument("--prefix")
     pub.set_defaults(func=_cmd_publish)
+
+    pub_ui = sub.add_parser("publish-ui", help="Upload static UI assets (mproof.css/js) to Cloudflare R2 via cf.")
+    pub_ui.add_argument("--bucket")
+    pub_ui.add_argument("--public-url")
+    pub_ui.add_argument("--prefix", default=None, help="R2 prefix for UI assets (default: ui/latest)")
+    pub_ui.set_defaults(func=_cmd_publish_ui)
 
     return parser
 

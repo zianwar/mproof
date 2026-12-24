@@ -41,5 +41,23 @@ def test_write_and_extract_manifest_and_feedback(tmp_path: Path) -> None:
     got_manifest = extract_section(html_path, "mproof-manifest")
     got_feedback = extract_section(html_path, "mproof-feedback")
     assert got_manifest["run_id"] == "20261223-120000"
+    assert got_manifest["schema_version"] == 1
     assert got_manifest["shots"][0]["id"] == "home-sim-light"
     assert got_feedback["comments"][0]["note"] == "Test </script> escaping safely"
+
+
+def test_thin_hosted_ui_stub(tmp_path: Path) -> None:
+    manifest = {
+        "run_id": "20261223-120001",
+        "scale": "quick",
+        "sheet": "images/s1.jpg",
+        "shots": [],
+    }
+    html_path = write_html_bundle(
+        tmp_path, manifest, ui_url="https://proofs.example.com/ui/latest/"
+    )
+    text = html_path.read_text(encoding="utf-8")
+    assert len(text) < 1500
+    assert 'href="https://proofs.example.com/ui/latest/mproof.css"' in text
+    assert 'src="https://proofs.example.com/ui/latest/mproof.js"' in text
+    assert extract_section(html_path, "mproof-manifest")["run_id"] == "20261223-120001"

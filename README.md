@@ -164,8 +164,13 @@ mproof publish 20261224-040547 \
 # Or set env vars once and pass --publish on capture
 export MPROOF_R2_BUCKET=my-proofs
 export MPROOF_R2_PUBLIC_URL=https://proofs.example.com
-export MPROOF_R2_PREFIX=pipit
+export MPROOF_R2_PREFIX=mproof
+export MPROOF_UI_URL=https://proofs.example.com/ui/latest
 
+# Publish the decoupled static UI bundle once (or whenever you iterate on the UI):
+mproof publish-ui
+
+# Every run HTML is now a ~1 KB stub referencing https://proofs.example.com/ui/latest/mproof.{css,js}:
 mproof capture --scale standard --shot "home:--demo-seed" --publish
 ```
 
@@ -216,6 +221,8 @@ Inside `index.html`, structured state lives in two JSON script tags:
 | `--wait-ui` | `0.9` | Seconds after live appearance / Dynamic Type change |
 | `--keep-status-bar` | off | Skip `9:41` status bar override |
 | `--lossless` | off | Save full-res PNGs instead of quality-88 JPEGs |
+| `--ui-url` | `MPROOF_UI_URL` | Hosted UI base URL for ~1 KB thin HTML stubs (falls back to inline UI if unset) |
+| `--inline-ui` | off | Force inline CSS/JS into `index.html` for offline single-file viewing |
 | `--publish` | off | Upload the bundle to Cloudflare R2 immediately after capture |
 
 ### `mproof extract <run-id|path/to/index.html|run-url>`
@@ -236,6 +243,18 @@ Inside `index.html`, structured state lives in two JSON script tags:
 | `--bucket` | `MPROOF_R2_BUCKET` | Target Cloudflare R2 bucket name |
 | `--public-url` | `MPROOF_R2_PUBLIC_URL` | Public base URL for the bucket |
 | `--prefix` | `MPROOF_R2_PREFIX` | Optional object key prefix |
+
+---
+
+### `mproof publish-ui`
+
+Uploads `src/mproof/ui/mproof.css` and `src/mproof/ui/mproof.js` to Cloudflare R2 (default prefix: `ui/latest`) so all thin run HTMLs automatically pick up UI upgrades.
+
+| Flag | Env Fallback | Description |
+| :--- | :--- | :--- |
+| `--bucket` | `MPROOF_R2_BUCKET` | Target Cloudflare R2 bucket name |
+| `--public-url` | `MPROOF_R2_PUBLIC_URL` | Public base URL for the bucket |
+| `--prefix` | `ui/latest` | Object key prefix for UI assets |
 
 ---
 

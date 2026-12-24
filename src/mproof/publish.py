@@ -8,8 +8,12 @@ from concurrent.futures import ThreadPoolExecutor, as_completed
 from pathlib import Path
 from typing import Any
 
+from mproof.html_bundle import ui_asset_paths
+
 CONTENT_TYPES = {
     ".html": "text/html; charset=utf-8",
+    ".css": "text/css; charset=utf-8",
+    ".js": "application/javascript; charset=utf-8",
     ".jpg": "image/jpeg",
     ".jpeg": "image/jpeg",
     ".png": "image/png",
@@ -80,3 +84,33 @@ def publish_run(
 
     url = f"{public_url.rstrip('/')}/{run_prefix}/index.html"
     return {"url": url, "uploaded": len(uploaded), "prefix": run_prefix}
+
+
+def publish_ui(
+    bucket: str,
+    public_url: str,
+    prefix: str = "ui/latest",
+) -> dict[str, Any]:
+    assets = ui_asset_paths()
+    clean_prefix = prefix.strip("/")
+
+    uploaded: list[str] = []
+    with ThreadPoolExecutor(max_workers=len(assets)) as pool:
+        futures = {
+            pool.submit(
+                _upload_file,
+                bucket,
+                f"{clean_prefix}/{asset.name}" if clean_prefix else asset.name,
+                asset,
+            ): asset
+            for asset in assets
+        }
+        for future in as_completed(futures):
+            uploaded.append(future.result())
+
+    ui_url = (
+        f"{public_url.rstrip('/')}/{clean_prefix}"
+        if clean_prefix
+        else public_url.rstrip("/")
+    )
+    return {"ui_url": ui_url, "uploaded": len(uploaded), "files": sorted(uploaded)}

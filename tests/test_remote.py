@@ -80,9 +80,25 @@ def test_fetch_remote_run_and_extract_feedback_crop(tmp_path: Path, capsys) -> N
     local_out = tmp_path / "local_mproof"
     url = f"http://127.0.0.1:{port}/mproof/{run_id}/index.html"
     try:
-        html_path, run_dir = fetch_remote_run(url, local_out)
-        assert html_path == local_out / run_id / "index.html"
-        assert (run_dir / "images" / "s1.jpg").is_file()
+        # Lazy manifest extract downloads ONLY index.html (0 images)
+        try:
+            main(["extract", url, "--out-dir", str(local_out), "--manifest"])
+        except SystemExit as exc:
+            assert exc.code == 0
+        manifest_out = json.loads(capsys.readouterr().out)
+        assert manifest_out["run_id"] == run_id
+        assert (local_out / run_id / "index.html").is_file()
+        assert not (local_out / run_id / "images" / "s1.jpg").exists()
+
+        # Feedback + crop downloads ONLY the needed shot image
+        try:
+            main(["extract", url, "--out-dir", str(local_out), "--feedback", "--crop"])
+        except SystemExit as exc:
+            assert exc.code == 0
+        fb_out = json.loads(capsys.readouterr().out)
+        assert len(fb_out["comments"]) == 1
+        assert (local_out / run_id / "images" / "s1.jpg").is_file()
+        assert Path(fb_out["comments"][0]["crop_path"]).is_file()
     finally:
         server.shutdown()
         server.server_close()
