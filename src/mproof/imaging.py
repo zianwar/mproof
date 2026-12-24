@@ -9,26 +9,45 @@ from typing import Any
 from PIL import Image, ImageChops, ImageDraw, ImageFont, ImageStat
 
 
-def is_likely_blank(image_path: Path, std_threshold: float = 2.0) -> bool:
+_THUMB_SIZE = (180, 390)
+
+
+def inspect_frame(
+    image_path: Path,
+    std_threshold: float = 2.0,
+) -> tuple[bool, Image.Image, int, int]:
+    """Single-decode frame inspection returning (is_blank, gray_thumb, width, height)."""
     with Image.open(image_path) as im:
+        width, height = im.size
         gray = im.convert("L")
-        w, h = gray.size
-        top = int(h * 0.08)
-        bottom = max(top + 1, int(h * 0.95))
-        interior = gray.crop((0, top, w, bottom))
+        left = int(width * 0.05)
+        right = max(left + 1, int(width * 0.95))
+        top = int(height * 0.12)
+        bottom = max(top + 1, int(height * 0.90))
+        interior = gray.crop((left, top, right, bottom))
         stddev = ImageStat.Stat(interior).stddev[0]
-    return stddev < std_threshold
+        thumb = gray.resize(_THUMB_SIZE, Image.Resampling.BILINEAR)
+    return stddev < std_threshold, thumb, width, height
+
+
+def is_likely_blank(image_path: Path, std_threshold: float = 2.0) -> bool:
+    blank, _, _, _ = inspect_frame(image_path, std_threshold=std_threshold)
+    return blank
+
+
+def thumbs_differ_pct(thumb_a: Image.Image, thumb_b: Image.Image, threshold: int = 12) -> float:
+    diff = ImageChops.difference(thumb_a, thumb_b)
+    hist = diff.histogram()
+    changed = sum(hist[threshold + 1 :])
+    total = max(1, _THUMB_SIZE[0] * _THUMB_SIZE[1])
+    return (changed / total) * 100.0
 
 
 def frames_differ_pct(path_a: Path, path_b: Path, threshold: int = 12) -> float:
     with Image.open(path_a) as im_a, Image.open(path_b) as im_b:
-        a = im_a.convert("L").resize((180, 390), Image.Resampling.BILINEAR)
-        b = im_b.convert("L").resize((180, 390), Image.Resampling.BILINEAR)
-        diff = ImageChops.difference(a, b)
-        hist = diff.histogram()
-        changed = sum(hist[threshold + 1 :])
-        total = max(1, 180 * 390)
-    return (changed / total) * 100.0
+        a = im_a.convert("L").resize(_THUMB_SIZE, Image.Resampling.BILINEAR)
+        b = im_b.convert("L").resize(_THUMB_SIZE, Image.Resampling.BILINEAR)
+    return thumbs_differ_pct(a, b, threshold=threshold)
 
 
 def _load_label_font(size: int = 18) -> ImageFont.ImageFont:
@@ -229,7 +248,10 @@ def compute_diff(
             tinted = Image.blend(cur, Image.new("RGB", cur.size, (245, 0, 0)), 0.6)
             highlight = Image.composite(tinted, cur, mask)
             diff_out_path.parent.mkdir(parents=True, exist_ok=True)
-            highlight.save(diff_out_path, format="PNG", optimize=True)
+            if diff_out_path.suffix.lower() in {".jpg", ".jpeg"}:
+                highlight.save(diff_out_path, format="JPEG", quality=82, optimize=True)
+            else:
+                highlight.save(diff_out_path, format="PNG", optimize=True)
         return pct
 
 

@@ -1,6 +1,11 @@
 from pathlib import Path
+from unittest.mock import patch
+
+from PIL import Image
 
 from mproof.simctl import (
+    SimDevice,
+    _capture_for_device,
     detect_bundle_id,
     parse_available_iphones,
     parse_shot_spec,
@@ -71,3 +76,69 @@ def test_detect_bundle_id_filters_tests_and_widgets(tmp_path: Path) -> None:
         encoding="utf-8",
     )
     assert detect_bundle_id(tmp_path) == "com.example.app"
+
+
+def test_capture_for_device_skips_redundant_ui_writes_and_snake_orders(tmp_path: Path) -> None:
+    calls: list[list[str]] = []
+
+    def fake_run(cmd: list[str], check: bool = True):
+        calls.append(cmd)
+        if cmd[:3] == ["xcrun", "simctl", "ui"] and len(cmd) == 5:
+            val = "light" if cmd[4] == "appearance" else "large"
+            return type("R", (), {"returncode": 0, "stdout": val + "\n", "stderr": ""})()
+        if cmd[:3] == ["xcrun", "simctl", "io"] and "screenshot" in cmd:
+            out_path = Path(cmd[-1])
+            out_path.parent.mkdir(parents=True, exist_ok=True)
+            im = Image.new("RGB", (60, 120), (20, 40, 80))
+            for y in range(20, 80):
+                for x in range(10, 50):
+                    im.putpixel((x, y), (200, 100, 50))
+            im.save(out_path, format="PNG")
+        return type("R", (), {"returncode": 0, "stdout": "", "stderr": ""})()
+
+    dev = SimDevice(udid="U-1", name="iPhone 18 Pro", runtime="iOS-27-3", state="Booted")
+    with patch("mproof.simctl._run", side_effect=fake_run):
+        # Single quick variant matching current light/large -> zero ui write calls
+        _capture_for_device(
+            device=dev,
+            bundle_id="com.example.app",
+            shots=[("home", ["--demo-seed"])],
+            variants=["light"],
+            current_only=False,
+            images_dir=tmp_path / "quick",
+            app_path=None,
+            wait_launch=0.0,
+            wait_ui=0.0,
+            keep_status_bar=True,
+            lossless=False,
+        )
+    ui_writes = [c for c in calls if c[:3] == ["xcrun", "simctl", "ui"] and len(c) == 6]
+    assert ui_writes == []
+
+    calls.clear()
+    with patch("mproof.simctl._run", side_effect=fake_run):
+        shots = _capture_for_device(
+            device=dev,
+            bundle_id="com.example.app",
+            shots=[("home", ["--demo-seed"]), ("subs", ["--demo-seed"])],
+            variants=["light", "dark", "ax-xl"],
+            current_only=False,
+            images_dir=tmp_path / "std",
+            app_path=None,
+            wait_launch=0.0,
+            wait_ui=0.0,
+            keep_status_bar=True,
+            lossless=False,
+        )
+    # Shot 1: light -> dark -> ax-xl; Shot 2 snake-orders: ax-xl -> dark -> light
+    assert [(s["name"], s["variant"]) for s in shots] == [
+        ("home", "light"),
+        ("home", "dark"),
+        ("home", "ax-xl"),
+        ("subs", "ax-xl"),
+        ("subs", "dark"),
+        ("subs", "light"),
+    ]
+    # Because Shot 2 ends back on light/large, no extra restore ui writes are needed in finally
+    ui_writes_std = [c for c in calls if c[:3] == ["xcrun", "simctl", "ui"] and len(c) == 6]
+    assert len(ui_writes_std) == 6  # (dark, light+ax-xl) on shot1 + (light+dark, large) on shot2

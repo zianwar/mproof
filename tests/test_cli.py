@@ -411,3 +411,55 @@ def test_version_flag_and_config_permission_error(tmp_path: Path, monkeypatch, c
             assert exc.code == 1
     err = json.loads(capsys.readouterr().out)
     assert "permission denied" in err["error"].lower()
+
+
+def test_baseline_skips_unchanged_copy_and_writes_jpeg_diff(tmp_path: Path, capsys) -> None:
+    base_dir = tmp_path / "base"
+    base_imgs = base_dir / "images"
+    base_imgs.mkdir(parents=True)
+    Image.new("RGB", (80, 160), (20, 40, 60)).save(base_imgs / "same-sim-light.jpg", format="JPEG")
+    Image.new("RGB", (80, 160), (20, 40, 60)).save(base_imgs / "diff-sim-light.jpg", format="JPEG")
+    write_html_bundle(
+        base_dir,
+        {
+            "run_id": "base",
+            "scale": "quick",
+            "sheet": "images/same-sim-light.jpg",
+            "shots": [
+                {"id": "same-sim-light", "name": "same", "device": "Sim", "variant": "light", "image": "images/same-sim-light.jpg"},
+                {"id": "diff-sim-light", "name": "diff", "device": "Sim", "variant": "light", "image": "images/diff-sim-light.jpg"},
+            ],
+        },
+    )
+
+    def fake_capture(**kwargs):
+        out_dir = kwargs["images_dir"]
+        out_dir.mkdir(parents=True, exist_ok=True)
+        Image.new("RGB", (80, 160), (20, 40, 60)).save(out_dir / "same-sim-light.jpg", format="JPEG")
+        Image.new("RGB", (80, 160), (200, 40, 60)).save(out_dir / "diff-sim-light.jpg", format="JPEG")
+        return [
+            {"id": "same-sim-light", "name": "same", "device": "Sim", "variant": "light", "args": [], "image": "images/same-sim-light.jpg", "width": 80, "height": 160, "bytes": 500},
+            {"id": "diff-sim-light", "name": "diff", "device": "Sim", "variant": "light", "args": [], "image": "images/diff-sim-light.jpg", "width": 80, "height": 160, "bytes": 500},
+        ]
+
+    with (
+        patch("mproof.cli.resolve_devices", return_value=[]),
+        patch("mproof.cli.capture_shots", side_effect=fake_capture),
+    ):
+        try:
+            main([
+                "capture", "--shot", "same", "--shot", "diff", "--bundle", "com.example.app",
+                "--baseline", "base", "--out-dir", str(tmp_path), "--inline-ui",
+            ])
+        except SystemExit as exc:
+            assert exc.code == 0
+
+    out = json.loads(capsys.readouterr().out)
+    assert out["changed_shots"] == ["diff-sim-light"]
+    assert out["unchanged_shots"] == ["same-sim-light"]
+    assert isinstance(out["elapsed_ms"], int)
+    run_dir = Path(out["html"]).parent
+    assert not (run_dir / "images" / "baseline-same-sim-light.jpg").exists()
+    assert not (run_dir / "images" / "diff-same-sim-light.jpg").exists()
+    assert (run_dir / "images" / "baseline-diff-sim-light.jpg").is_file()
+    assert (run_dir / "images" / "diff-diff-sim-light.jpg").is_file()

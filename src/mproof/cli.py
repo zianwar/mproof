@@ -7,6 +7,8 @@ import json
 import os
 import shutil
 import sys
+import time
+from concurrent.futures import ThreadPoolExecutor, as_completed
 from datetime import datetime, timezone
 from pathlib import Path
 from typing import Any
@@ -134,6 +136,7 @@ def _resolve_target_html(target: str, out_dir: Path) -> tuple[Path, Path, str | 
 
 
 def _cmd_capture(args: argparse.Namespace) -> int:
+    t_start = time.monotonic()
     cwd = Path.cwd()
     out_dir = Path(args.out_dir)
 
@@ -231,6 +234,8 @@ def _cmd_capture(args: argparse.Namespace) -> int:
     )
 
     diff_summary: dict[str, float] = {}
+    changed_shots: list[str] = []
+    unchanged_shots: list[str] = []
     if args.baseline:
         base_html, base_dir, base_url = _resolve_target_html(args.baseline, out_dir)
         base_manifest = extract_section(base_html, "mproof-manifest")
@@ -242,6 +247,7 @@ def _cmd_capture(args: argparse.Namespace) -> int:
                 if s["id"] in base_by_id and base_by_id[s["id"]].get("image")
             ]
             ensure_remote_assets(base_url, base_dir, needed)
+        diff_jobs: list[tuple[dict[str, Any], Path, Path, Path]] = []
         for shot in captured:
             base_shot = base_by_id.get(shot["id"])
             if not base_shot:
@@ -250,15 +256,27 @@ def _cmd_capture(args: argparse.Namespace) -> int:
             cur_img = run_dir / shot["image"]
             if not base_img.is_file() or not cur_img.is_file():
                 continue
-            baseline_copy = run_dir / "images" / f"baseline-{shot['id']}{base_img.suffix}"
-            shutil.copy2(base_img, baseline_copy)
-            shot["baseline_image"] = f"images/{baseline_copy.name}"
-            diff_out = run_dir / "images" / f"diff-{shot['id']}.png"
-            pct = compute_diff(cur_img, base_img, diff_out)
-            shot["diff_pct"] = pct
-            diff_summary[shot["id"]] = pct
-            if pct > 0.05 and diff_out.is_file():
-                shot["diff_image"] = f"images/{diff_out.name}"
+            diff_out = run_dir / "images" / f"diff-{shot['id']}.jpg"
+            diff_jobs.append((shot, cur_img, base_img, diff_out))
+
+        if diff_jobs:
+            def _run_diff(job: tuple[dict[str, Any], Path, Path, Path]) -> tuple[dict[str, Any], Path, Path, float]:
+                shot, cur_img, base_img, diff_out = job
+                pct = compute_diff(cur_img, base_img, diff_out)
+                return shot, base_img, diff_out, pct
+
+            with ThreadPoolExecutor(max_workers=min(6, len(diff_jobs))) as pool:
+                for shot, base_img, diff_out, pct in pool.map(_run_diff, diff_jobs):
+                    shot["diff_pct"] = pct
+                    diff_summary[shot["id"]] = pct
+                    if pct > 0.05 and diff_out.is_file():
+                        baseline_copy = run_dir / "images" / f"baseline-{shot['id']}{base_img.suffix}"
+                        shutil.copy2(base_img, baseline_copy)
+                        shot["baseline_image"] = f"images/{baseline_copy.name}"
+                        shot["diff_image"] = f"images/{diff_out.name}"
+                        changed_shots.append(shot["id"])
+                    else:
+                        unchanged_shots.append(shot["id"])
 
     all_shots = list(existing_manifest.get("shots", [])) if existing_manifest else []
     by_id = {s["id"]: i for i, s in enumerate(all_shots)}
@@ -301,12 +319,17 @@ def _cmd_capture(args: argparse.Namespace) -> int:
         "run_id": run_id,
         "scale": manifest_scale,
         "scale_reason": scale_reason,
+        "elapsed_ms": int((time.monotonic() - t_start) * 1000),
         "html": str(html_path),
         "sheet": str(run_dir / sheet_rel) if sheet_rel else None,
         "shots": [s["id"] for s in all_shots],
     }
     if diff_summary:
         payload["diff_summary"] = diff_summary
+        if changed_shots:
+            payload["changed_shots"] = changed_shots
+        if unchanged_shots:
+            payload["unchanged_shots"] = unchanged_shots
     if warnings:
         payload["warnings"] = warnings
     if url:
@@ -482,7 +505,7 @@ def build_parser() -> argparse.ArgumentParser:
     cap.add_argument("--baseline", help="Prior run-id, HTML path, or run-url for pixel diff & slider")
     cap.add_argument("--append", help="Append shots into an existing run-id or run-url")
     cap.add_argument("--out-dir", default=".mproof", help="Root output directory (default: .mproof)")
-    cap.add_argument("--wait-launch", type=float, default=1.0)
+    cap.add_argument("--wait-launch", type=float, default=1.25)
     cap.add_argument("--wait-ui", type=float, default=0.9)
     cap.add_argument("--keep-status-bar", action="store_true")
     cap.add_argument("--lossless", action="store_true")

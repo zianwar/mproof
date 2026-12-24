@@ -79,8 +79,7 @@ def determine_auto_scale(cwd: Path, shot_count: int) -> tuple[str, str]:
             new_swift_files.add(rel)
 
     ui_files: set[str] = set()
-    max_fanout = 0
-    fanout_symbol: str | None = None
+    symbol_sources: dict[str, set[str]] = {}
     for rel in sorted(swift_files):
         full_path = cwd / rel
         if not full_path.is_file():
@@ -92,12 +91,29 @@ def determine_auto_scale(cwd: Path, shot_count: int) -> tuple[str, str]:
         if _is_ui_swift_file(rel, text):
             ui_files.add(rel)
         for symbol in extract_swift_type_names(text):
-            grep_out = _git(cwd, "grep", "-l", f"\\b{symbol}\\b", "--", "*.swift")
-            refs = [
-                p
-                for p in grep_out.splitlines()
-                if p and p != rel and _is_non_test_swift_file(p)
-            ]
+            symbol_sources.setdefault(symbol, set()).add(rel)
+
+    max_fanout = 0
+    fanout_symbol: str | None = None
+    if symbol_sources:
+        symbols = sorted(symbol_sources)
+        ere_pattern = "|".join(re.escape(s) for s in symbols)
+        word_re = re.compile(r"\b(" + ere_pattern + r")\b")
+        grep_out = _git(cwd, "grep", "-n", "-E", ere_pattern, "--", "*.swift")
+        refs_by_symbol: dict[str, set[str]] = {s: set() for s in symbols}
+        for line in grep_out.splitlines():
+            parts = line.split(":", 2)
+            if len(parts) < 3:
+                continue
+            ref_path, _, content = parts
+            if not _is_non_test_swift_file(ref_path):
+                continue
+            for matched_sym in word_re.findall(content):
+                sources = symbol_sources.get(matched_sym)
+                if sources is None or ref_path in sources:
+                    continue
+                refs_by_symbol[matched_sym].add(ref_path)
+        for symbol, refs in refs_by_symbol.items():
             if len(refs) > max_fanout:
                 max_fanout = len(refs)
                 fanout_symbol = symbol

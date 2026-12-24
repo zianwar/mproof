@@ -12,7 +12,9 @@ from mproof.imaging import (
     crop_rect_patch,
     describe_region,
     frames_differ_pct,
+    inspect_frame,
     is_likely_blank,
+    thumbs_differ_pct,
 )
 
 
@@ -124,6 +126,38 @@ def test_frames_differ_pct(tmp_path: Path) -> None:
     c = _make_png(tmp_path / "c.png", (220, 40, 40))
     assert frames_differ_pct(a, b) == 0.0
     assert frames_differ_pct(a, c) > 95.0
+
+
+def test_inspect_frame_and_thumbs_differ_pct(tmp_path: Path) -> None:
+    a = _make_png(tmp_path / "a.png", (255, 255, 255), size=(300, 600))
+    # Simulate a pure-white splash with a small status-bar mark in top 8%
+    splash = Image.new("RGB", (300, 600), (255, 255, 255))
+    for y in range(20, 40):
+        for x in range(100, 200):
+            splash.putpixel((x, y), (0, 0, 0))
+    s_path = tmp_path / "splash.png"
+    splash.save(s_path, format="PNG")
+    blank, thumb_a, w, h = inspect_frame(s_path)
+    assert blank is True
+    assert (w, h) == (300, 600)
+
+    b = _make_png(tmp_path / "b.png", (20, 120, 80), size=(300, 600))
+    blank_a, ta, _, _ = inspect_frame(a)
+    blank_b, tb, _, _ = inspect_frame(b)
+    assert blank_a is True and blank_b is True
+    assert thumbs_differ_pct(ta, tb) > 95.0
+    assert thumbs_differ_pct(ta, thumb_a) < 2.0
+
+
+def test_compute_diff_jpeg_output(tmp_path: Path) -> None:
+    base = _make_png(tmp_path / "base.png", (20, 20, 20))
+    changed = _make_png(tmp_path / "changed.png", (200, 20, 20))
+    diff_jpg = tmp_path / "diff_yes.jpg"
+    pct = compute_diff(changed, base, diff_jpg)
+    assert pct > 90.0
+    assert diff_jpg.is_file()
+    with Image.open(diff_jpg) as im:
+        assert im.format == "JPEG"
 
 
 def test_crop_pin_patch(tmp_path: Path) -> None:

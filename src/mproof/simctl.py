@@ -12,7 +12,7 @@ from dataclasses import dataclass
 from pathlib import Path
 from typing import Any
 
-from mproof.imaging import convert_shot, frames_differ_pct, is_likely_blank
+from mproof.imaging import convert_shot, inspect_frame, thumbs_differ_pct
 
 VARIANT_SETTINGS: dict[str, tuple[str, str]] = {
     "light": ("light", "large"),
@@ -175,7 +175,15 @@ def resolve_devices(
                 selected.append(match)
 
     if boot:
-        return [_ensure_booted(d) for d in selected]
+        if len(selected) == 1:
+            return [_ensure_booted(selected[0])]
+        booted_by_udid: dict[str, SimDevice] = {}
+        with ThreadPoolExecutor(max_workers=len(selected)) as pool:
+            futures = {pool.submit(_ensure_booted, d): d.udid for d in selected}
+            for future in as_completed(futures):
+                dev = future.result()
+                booted_by_udid[dev.udid] = dev
+        return [booted_by_udid[d.udid] for d in selected]
     return selected
 
 
@@ -210,6 +218,40 @@ def parse_shot_spec(raw: str) -> tuple[str, list[str]]:
     return slugify(raw), []
 
 
+def _apply_status_bar_override(udid: str) -> None:
+    _run(
+        [
+            "xcrun",
+            "simctl",
+            "status_bar",
+            udid,
+            "override",
+            "--time",
+            "09:41",
+            "--batteryState",
+            "charged",
+            "--batteryLevel",
+            "100",
+            "--wifiBars",
+            "3",
+            "--cellularBars",
+            "4",
+        ],
+        check=False,
+    )
+
+
+def _read_ui_state(udid: str) -> tuple[str | None, str | None]:
+    with ThreadPoolExecutor(max_workers=2) as pool:
+        f_app = pool.submit(_run, ["xcrun", "simctl", "ui", udid, "appearance"], False)
+        f_cs = pool.submit(_run, ["xcrun", "simctl", "ui", udid, "content_size"], False)
+        app_proc = f_app.result()
+        cs_proc = f_cs.result()
+    cur_app = app_proc.stdout.strip().lower() if app_proc.returncode == 0 else None
+    cur_cs = cs_proc.stdout.strip().lower() if cs_proc.returncode == 0 else None
+    return (cur_app or None), (cur_cs or None)
+
+
 def _capture_for_device(
     device: SimDevice,
     bundle_id: str | None,
@@ -230,117 +272,162 @@ def _capture_for_device(
     if app_path is not None:
         _run(["xcrun", "simctl", "install", device.udid, str(app_path)])
 
-    if not keep_status_bar:
-        _run(
-            [
-                "xcrun",
-                "simctl",
-                "status_bar",
-                device.udid,
-                "override",
-                "--time",
-                "09:41",
-                "--batteryState",
-                "charged",
-                "--batteryLevel",
-                "100",
-                "--wifiBars",
-                "3",
-                "--cellularBars",
-                "4",
-            ],
-            check=False,
-        )
-
-    captured: list[dict[str, Any]] = []
+    orig_appearance, orig_content_size = _read_ui_state(device.udid)
+    cur_appearance = orig_appearance
+    cur_content_size = orig_content_size
     mutated_appearance = False
     mutated_content_size = False
-    cur_appearance: str | None = None
-    cur_content_size: str | None = None
-    try:
-        for shot_name, shot_args in shots:
-            if not current_only:
-                if not bundle_id:
-                    raise RuntimeError("Bundle ID is required unless --current is set.")
-                _run(["xcrun", "simctl", "terminate", device.udid, bundle_id], check=False)
-                if cur_appearance != "light":
-                    _run(["xcrun", "simctl", "ui", device.udid, "appearance", "light"], check=False)
-                    cur_appearance = "light"
-                    mutated_appearance = True
-                if cur_content_size != "large":
-                    _run(["xcrun", "simctl", "ui", device.udid, "content_size", "large"], check=False)
-                    cur_content_size = "large"
-                    mutated_content_size = True
-                _run(["xcrun", "simctl", "launch", device.udid, bundle_id, *shot_args])
-                if wait_launch > 0:
-                    time.sleep(wait_launch)
+    applied_status_bar = False
 
-            for v_idx, variant in enumerate(variants):
-                appearance, content_size = VARIANT_SETTINGS[variant]
-                changed = False
-                if appearance != cur_appearance:
-                    _run(["xcrun", "simctl", "ui", device.udid, "appearance", appearance])
-                    cur_appearance = appearance
-                    mutated_appearance = True
-                    changed = True
-                if content_size != cur_content_size:
-                    _run(["xcrun", "simctl", "ui", device.udid, "content_size", content_size])
-                    cur_content_size = content_size
-                    mutated_content_size = True
-                    changed = True
-                if changed and wait_ui > 0:
-                    time.sleep(wait_ui)
+    if current_only and not keep_status_bar:
+        _apply_status_bar_override(device.udid)
+        applied_status_bar = True
 
-                shot_id = f"{shot_name}-{device.slug}-{variant}"
-                tmp_png = images_dir / f".{shot_id}.tmp.png"
-                ext = "png" if lossless else "jpg"
-                out_path = images_dir / f"{shot_id}.{ext}"
+    captured: list[dict[str, Any]] = []
+    pending_conversions: list[tuple[int, Any]] = []
 
-                _run(["xcrun", "simctl", "io", device.udid, "screenshot", "--type=png", str(tmp_png)])
-                if not current_only and v_idx == 0:
-                    prev_tmp = images_dir / f".{shot_id}.prev.png"
-                    try:
-                        for _ in range(4):
-                            if not is_likely_blank(tmp_png):
-                                time.sleep(0.35)
-                                _run(["xcrun", "simctl", "io", device.udid, "screenshot", "--type=png", str(prev_tmp)])
-                                settled = (
-                                    not is_likely_blank(prev_tmp)
-                                    and frames_differ_pct(tmp_png, prev_tmp) < 1.5
-                                )
-                                prev_tmp.replace(tmp_png)
-                                if settled:
-                                    break
-                            else:
-                                time.sleep(0.6)
-                                _run(["xcrun", "simctl", "io", device.udid, "screenshot", "--type=png", str(tmp_png)])
-                    finally:
-                        if prev_tmp.exists():
-                            prev_tmp.unlink()
-                blank = is_likely_blank(tmp_png)
-                width, height, size_bytes = convert_shot(tmp_png, out_path, lossless=lossless)
-                shot_entry: dict[str, Any] = {
-                    "id": shot_id,
-                    "name": shot_name,
-                    "device": device.name,
-                    "device_udid": device.udid,
-                    "variant": variant,
-                    "args": shot_args,
-                    "image": f"images/{out_path.name}",
-                    "width": width,
-                    "height": height,
-                    "bytes": size_bytes,
-                }
-                if blank:
-                    shot_entry["blank"] = True
-                captured.append(shot_entry)
-    finally:
-        if mutated_appearance:
-            _run(["xcrun", "simctl", "ui", device.udid, "appearance", "light"], check=False)
-        if mutated_content_size:
-            _run(["xcrun", "simctl", "ui", device.udid, "content_size", "large"], check=False)
-        if not keep_status_bar:
-            _run(["xcrun", "simctl", "status_bar", device.udid, "clear"], check=False)
+    with ThreadPoolExecutor(max_workers=2) as conv_pool:
+        try:
+            for shot_idx, (shot_name, shot_args) in enumerate(shots):
+                # Snake-order variants on multi-variant runs so the next shot launches
+                # directly into the current appearance/content_size without extra resets.
+                shot_variants = (
+                    list(reversed(variants))
+                    if len(variants) > 1 and shot_idx % 2 == 1
+                    else list(variants)
+                )
+
+                if not current_only:
+                    if not bundle_id:
+                        raise RuntimeError("Bundle ID is required unless --current is set.")
+                    first_app, first_cs = VARIANT_SETTINGS[shot_variants[0]]
+                    _run(["xcrun", "simctl", "terminate", device.udid, bundle_id], check=False)
+                    if cur_appearance != first_app:
+                        _run(["xcrun", "simctl", "ui", device.udid, "appearance", first_app], check=False)
+                        cur_appearance = first_app
+                        mutated_appearance = True
+                    if cur_content_size != first_cs:
+                        _run(["xcrun", "simctl", "ui", device.udid, "content_size", first_cs], check=False)
+                        cur_content_size = first_cs
+                        mutated_content_size = True
+                    launched_at = time.monotonic()
+                    _run(["xcrun", "simctl", "launch", device.udid, bundle_id, *shot_args])
+                    # Re-apply status bar override during the launch wait so it costs ~0ms
+                    # and stays locked even if iOS Simulator resets overrides mid-run.
+                    sb_future = None
+                    if not keep_status_bar:
+                        sb_future = conv_pool.submit(_apply_status_bar_override, device.udid)
+                        applied_status_bar = True
+                    remaining = wait_launch - (time.monotonic() - launched_at)
+                    if remaining > 0:
+                        time.sleep(remaining)
+                    if sb_future is not None:
+                        sb_future.result()
+
+                for v_idx, variant in enumerate(shot_variants):
+                    appearance, content_size = VARIANT_SETTINGS[variant]
+                    changed = False
+                    if appearance != cur_appearance:
+                        _run(["xcrun", "simctl", "ui", device.udid, "appearance", appearance])
+                        cur_appearance = appearance
+                        mutated_appearance = True
+                        changed = True
+                    if content_size != cur_content_size:
+                        _run(["xcrun", "simctl", "ui", device.udid, "content_size", content_size])
+                        cur_content_size = content_size
+                        mutated_content_size = True
+                        changed = True
+                    if changed and wait_ui > 0:
+                        time.sleep(wait_ui)
+
+                    shot_id = f"{shot_name}-{device.slug}-{variant}"
+                    tmp_png = images_dir / f".{shot_id}.tmp.png"
+                    ext = "png" if lossless else "jpg"
+                    out_path = images_dir / f"{shot_id}.{ext}"
+
+                    _run(["xcrun", "simctl", "io", device.udid, "screenshot", "--type=png", str(tmp_png)])
+                    blank, cur_thumb, width, height = inspect_frame(tmp_png)
+
+                    if not current_only and v_idx == 0:
+                        prev_tmp = images_dir / f".{shot_id}.prev.png"
+                        try:
+                            for _ in range(4):
+                                if not blank:
+                                    time.sleep(0.28)
+                                    _run(
+                                        [
+                                            "xcrun",
+                                            "simctl",
+                                            "io",
+                                            device.udid,
+                                            "screenshot",
+                                            "--type=png",
+                                            str(prev_tmp),
+                                        ]
+                                    )
+                                    next_blank, next_thumb, next_w, next_h = inspect_frame(prev_tmp)
+                                    settled = (
+                                        not next_blank
+                                        and thumbs_differ_pct(cur_thumb, next_thumb) < 1.5
+                                    )
+                                    prev_tmp.replace(tmp_png)
+                                    blank, cur_thumb, width, height = next_blank, next_thumb, next_w, next_h
+                                    if settled:
+                                        break
+                                else:
+                                    time.sleep(0.45)
+                                    _run(
+                                        [
+                                            "xcrun",
+                                            "simctl",
+                                            "io",
+                                            device.udid,
+                                            "screenshot",
+                                            "--type=png",
+                                            str(tmp_png),
+                                        ]
+                                    )
+                                    blank, cur_thumb, width, height = inspect_frame(tmp_png)
+                        finally:
+                            if prev_tmp.exists():
+                                prev_tmp.unlink()
+
+                    shot_entry: dict[str, Any] = {
+                        "id": shot_id,
+                        "name": shot_name,
+                        "device": device.name,
+                        "device_udid": device.udid,
+                        "variant": variant,
+                        "args": shot_args,
+                        "image": f"images/{out_path.name}",
+                        "width": width,
+                        "height": height,
+                        "bytes": 0,
+                    }
+                    if blank:
+                        shot_entry["blank"] = True
+                    idx = len(captured)
+                    captured.append(shot_entry)
+                    # Overlap Pillow JPEG encoding with the next shot's simctl calls.
+                    pending_conversions.append(
+                        (idx, conv_pool.submit(convert_shot, tmp_png, out_path, lossless))
+                    )
+        finally:
+            for idx, fut in pending_conversions:
+                w, h, size_bytes = fut.result()
+                captured[idx]["width"] = w
+                captured[idx]["height"] = h
+                captured[idx]["bytes"] = size_bytes
+            restore_tasks: list[list[str]] = []
+            if mutated_appearance and orig_appearance and cur_appearance != orig_appearance:
+                restore_tasks.append(["xcrun", "simctl", "ui", device.udid, "appearance", orig_appearance])
+            if mutated_content_size and orig_content_size and cur_content_size != orig_content_size:
+                restore_tasks.append(["xcrun", "simctl", "ui", device.udid, "content_size", orig_content_size])
+            if applied_status_bar and not keep_status_bar:
+                restore_tasks.append(["xcrun", "simctl", "status_bar", device.udid, "clear"])
+            if restore_tasks:
+                with ThreadPoolExecutor(max_workers=len(restore_tasks)) as restore_pool:
+                    list(restore_pool.map(lambda cmd: _run(cmd, check=False), restore_tasks))
 
     return captured
 
@@ -353,7 +440,7 @@ def capture_shots(
     current_only: bool,
     images_dir: Path,
     app_path: Path | None = None,
-    wait_launch: float = 1.0,
+    wait_launch: float = 1.25,
     wait_ui: float = 0.9,
     keep_status_bar: bool = False,
     lossless: bool = False,
