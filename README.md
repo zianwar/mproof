@@ -15,7 +15,7 @@
 - **Single-launch variant switching.** Captures `light`, `dark`, and Dynamic Type (`ax-xl`, etc.) on one app launch without restarting the simulator or app, and always restores simulator appearance/text size/status bar afterward.
 - **Deterministic captures.** Overrides the status bar to `9:41` (100% battery, full bars) and waits for blank launch screens and zoom transitions to settle before snapping.
 - **Built for the human ↔ agent review loop.** Drop numbered pins on screenshots in the browser, save the updated `index.html`, and let your agent pull **only** open comments + cropped patches around each pin.
-- **Optional Cloudflare R2 sharing.** Publish any run folder in parallel with `wrangler` for remote review or PR links.
+- **Optional Cloudflare R2 sharing.** Publish any run folder in parallel with Cloudflare's `cf` CLI for remote review or PR links.
 
 ---
 
@@ -23,7 +23,7 @@
 
 - **macOS** with Xcode Command Line Tools (`xcrun simctl`)
 - **[`uv`](https://docs.astral.sh/uv/)** (Python `>= 3.11`)
-- *(Optional)* **[`wrangler`](https://developers.cloudflare.com/workers/wrangler/)** for Cloudflare R2 uploads
+- *(Optional)* **[`cf`](https://developers.cloudflare.com/cf/)** (`npm install -g cf@latest`) for Cloudflare R2 uploads
 
 Install globally with `uv`:
 
@@ -150,7 +150,7 @@ mproof extract .mproof/20261224-040547/index.html --feedback --crop
 
 ### 6. Publish to Cloudflare R2 (optional)
 
-Uploads `index.html` and `images/*` in parallel via `wrangler r2 object put --remote` with explicit `Content-Type` headers:
+Uploads `index.html` and `images/*` in parallel via `cf r2 objects put` with explicit `Content-Type` headers (authenticate once with `cf auth login`):
 
 ```bash
 # Pass flags directly

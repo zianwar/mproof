@@ -287,7 +287,7 @@ def build_parser() -> argparse.ArgumentParser:
     ext.add_argument("--sheet", action="store_true", help="Return contact sheet path")
     ext.set_defaults(func=_cmd_extract)
 
-    pub = sub.add_parser("publish", help="Upload a run bundle to Cloudflare R2 via wrangler.")
+    pub = sub.add_parser("publish", help="Upload a run bundle to Cloudflare R2 via cf.")
     pub.add_argument("target", help="Run ID in .mproof/ or path to run folder/index.html")
     pub.add_argument("--out-dir", default=".mproof")
     pub.add_argument("--bucket")

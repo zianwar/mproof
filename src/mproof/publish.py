@@ -1,4 +1,4 @@
-"""Optional Cloudflare R2 publishing via wrangler."""
+"""Optional Cloudflare R2 publishing via the Cloudflare `cf` CLI."""
 
 from __future__ import annotations
 
@@ -27,21 +27,23 @@ def _content_type(path: Path) -> str:
 
 def _upload_file(bucket: str, key: str, file_path: Path) -> str:
     cmd = [
-        "wrangler",
+        "cf",
         "r2",
-        "object",
+        "objects",
         "put",
-        f"{bucket}/{key}",
+        key,
+        "--bucket-name",
+        bucket,
         "--file",
         str(file_path),
-        "--remote",
         "--content-type",
         _content_type(file_path),
+        "--quiet",
     ]
     proc = subprocess.run(cmd, capture_output=True, text=True)
     if proc.returncode != 0:
         err = (proc.stderr or proc.stdout).strip()
-        raise RuntimeError(f"wrangler upload failed for {key}: {err}")
+        raise RuntimeError(f"cf upload failed for {key}: {err}")
     return key
 
 

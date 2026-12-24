@@ -67,7 +67,7 @@ def test_extract_feedback_with_crop(tmp_path: Path, capsys) -> None:
     assert Path(out["comments"][0]["crop_path"]).is_file()
 
 
-def test_publish_invokes_wrangler_remote_with_content_type(tmp_path: Path, capsys) -> None:
+def test_publish_invokes_cf_r2_objects_put_with_content_type(tmp_path: Path, capsys) -> None:
     run_dir = tmp_path / "run2"
     img_dir = run_dir / "images"
     img_dir.mkdir(parents=True)
@@ -105,5 +105,6 @@ def test_publish_invokes_wrangler_remote_with_content_type(tmp_path: Path, capsy
     out = json.loads(capsys.readouterr().out)
     assert out["url"] == "https://proof.example.com/ios/run2/index.html"
     assert out["uploaded"] == 2
-    assert all("--remote" in c for c in calls)
+    assert all(c[:4] == ["cf", "r2", "objects", "put"] for c in calls)
+    assert all("--bucket-name" in c and "my-bucket" in c for c in calls)
     assert all("--content-type" in c for c in calls)
