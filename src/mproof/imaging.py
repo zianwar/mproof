@@ -142,6 +142,7 @@ def build_contact_sheet(
     shots: list[dict[str, Any]],
     run_dir: Path,
     cell_width: int = 420,
+    filename: str = "sheet.jpg",
 ) -> str:
     if not shots:
         return ""
@@ -214,10 +215,10 @@ def build_contact_sheet(
 
         sheet.paste(im, (x, y + header))
 
-    out_path = run_dir / "images" / "sheet.jpg"
+    out_path = run_dir / "images" / filename
     out_path.parent.mkdir(parents=True, exist_ok=True)
     sheet.save(out_path, format="JPEG", quality=84, optimize=True)
-    return "images/sheet.jpg"
+    return f"images/{filename}"
 
 
 def compute_diff(

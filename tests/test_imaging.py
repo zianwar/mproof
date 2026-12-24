@@ -86,6 +86,9 @@ def test_build_contact_sheet_single_and_multi(tmp_path: Path) -> None:
     assert snap_pos == (2, 2)
     # Also ensure diff_pct tile renders cleanly without error
     assert build_contact_sheet(shots, tmp_path, cell_width=150) == "images/sheet.jpg"
+    # Custom filename (used for changed_sheet.jpg)
+    assert build_contact_sheet(shots[:2], tmp_path, cell_width=150, filename="changed_sheet.jpg") == "images/changed_sheet.jpg"
+    assert (tmp_path / "images" / "changed_sheet.jpg").is_file()
 
 
 def test_compute_diff_masks_status_bar_and_detects_change(tmp_path: Path) -> None:

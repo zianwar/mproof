@@ -27,7 +27,14 @@ from mproof.imaging import (
 )
 from mproof.publish import publish_run, publish_ui
 from mproof.remote import ensure_remote_assets, fetch_remote_html, fetch_remote_run, is_run_url
-from mproof.simctl import capture_shots, detect_bundle_id, parse_shot_spec, resolve_devices
+from mproof.simctl import (
+    capture_shots,
+    check_stale_app,
+    detect_bundle_id,
+    parse_shot_spec,
+    parse_url_spec,
+    resolve_devices,
+)
 
 SCALE_DEFAULTS: dict[str, tuple[str, list[str]]] = {
     "quick": ("auto", ["light"]),
@@ -39,6 +46,16 @@ SCALE_RANK: dict[str, int] = {"quick": 0, "standard": 1, "full": 2}
 
 def _emit(payload: dict[str, Any]) -> None:
     print(json.dumps(payload, ensure_ascii=False))
+
+
+def _link_or_copy(src: Path, dst: Path) -> None:
+    """Hardlink src -> dst for zero-copy local baselines; fall back to copy2 on cross-device error."""
+    if dst.exists():
+        dst.unlink()
+    try:
+        os.link(src, dst)
+    except OSError:
+        shutil.copy2(src, dst)
 
 
 def _make_run_id() -> str:
@@ -140,12 +157,14 @@ def _cmd_capture(args: argparse.Namespace) -> int:
     cwd = Path.cwd()
     out_dir = Path(args.out_dir)
 
+    url_shots: list[tuple[str, str]] = []
     if args.current:
         shots_spec = [(args.name or "current", [])]
-    elif args.shot:
-        shots_spec = [parse_shot_spec(raw) for raw in args.shot]
     else:
-        shots_spec = [("home", [])]
+        shots_spec = [parse_shot_spec(raw) for raw in args.shot] if args.shot else []
+        url_shots = [parse_url_spec(raw) for raw in args.url] if args.url else []
+        if not shots_spec and not url_shots:
+            shots_spec = [("home", [])]
 
     existing_manifest: dict[str, Any] | None = None
     existing_feedback: dict[str, Any] | None = None
@@ -173,7 +192,7 @@ def _cmd_capture(args: argparse.Namespace) -> int:
             else "explicit"
         )
     elif args.scale == "auto":
-        capture_scale, scale_reason = determine_auto_scale(cwd, len(shots_spec))
+        capture_scale, scale_reason = determine_auto_scale(cwd, len(shots_spec) + len(url_shots))
         manifest_scale = capture_scale
     else:
         capture_scale = args.scale
@@ -219,6 +238,9 @@ def _cmd_capture(args: argparse.Namespace) -> int:
 
     images_dir = run_dir / "images"
     app_path = Path(args.app).expanduser() if args.app else None
+    stale_warning: str | None = None
+    if not args.current and app_path is None and bundle_id and devices:
+        stale_warning = check_stale_app(devices[0].udid, bundle_id)
     captured = capture_shots(
         devices=devices,
         bundle_id=bundle_id,
@@ -231,6 +253,7 @@ def _cmd_capture(args: argparse.Namespace) -> int:
         wait_ui=args.wait_ui,
         keep_status_bar=args.keep_status_bar,
         lossless=args.lossless,
+        url_shots=url_shots or None,
     )
 
     diff_summary: dict[str, float] = {}
@@ -271,7 +294,7 @@ def _cmd_capture(args: argparse.Namespace) -> int:
                     diff_summary[shot["id"]] = pct
                     if pct > 0.05 and diff_out.is_file():
                         baseline_copy = run_dir / "images" / f"baseline-{shot['id']}{base_img.suffix}"
-                        shutil.copy2(base_img, baseline_copy)
+                        _link_or_copy(base_img, baseline_copy)
                         shot["baseline_image"] = f"images/{baseline_copy.name}"
                         shot["diff_image"] = f"images/{diff_out.name}"
                         changed_shots.append(shot["id"])
@@ -288,6 +311,12 @@ def _cmd_capture(args: argparse.Namespace) -> int:
     all_shots = order_shots(all_shots)
 
     sheet_rel = build_contact_sheet(all_shots, run_dir)
+    changed_sheet_rel: str | None = None
+    if args.baseline and 0 < len(changed_shots) < len(captured):
+        changed_entries = [s for s in captured if s["id"] in set(changed_shots)]
+        changed_sheet_rel = build_contact_sheet(
+            changed_entries, run_dir, filename="changed_sheet.jpg"
+        )
     now_iso = datetime.now(timezone.utc).isoformat()
     manifest: dict[str, Any] = {
         "run_id": run_id,
@@ -299,6 +328,8 @@ def _cmd_capture(args: argparse.Namespace) -> int:
         "sheet": sheet_rel,
         "shots": all_shots,
     }
+    if changed_sheet_rel:
+        manifest["changed_sheet"] = changed_sheet_rel
     if existing_manifest:
         manifest["updated_at"] = now_iso
     ui_url = _resolve_ui_url(args.ui_url, args.inline_ui)
@@ -315,6 +346,8 @@ def _cmd_capture(args: argparse.Namespace) -> int:
         for s in captured
         if s.get("blank")
     ]
+    if stale_warning:
+        warnings.append(stale_warning)
     payload: dict[str, Any] = {
         "run_id": run_id,
         "scale": manifest_scale,
@@ -324,6 +357,8 @@ def _cmd_capture(args: argparse.Namespace) -> int:
         "sheet": str(run_dir / sheet_rel) if sheet_rel else None,
         "shots": [s["id"] for s in all_shots],
     }
+    if changed_sheet_rel:
+        payload["changed_sheet"] = str(run_dir / changed_sheet_rel)
     if diff_summary:
         payload["diff_summary"] = diff_summary
         if changed_shots:
@@ -374,12 +409,16 @@ def _cmd_extract(args: argparse.Namespace) -> int:
         shots_by_id = {s["id"]: s for s in manifest.get("shots", [])}
         comments: list[dict[str, Any]] = []
         shot_specs: dict[str, list[str]] = {}
+        url_specs: dict[str, str] = {}
         for c in raw_comments:
             cleaned = {k: v for k, v in c.items() if v is not None}
             comments.append(cleaned)
             shot = shots_by_id.get(cleaned.get("shot_id", ""))
-            if shot and shot.get("name") and shot["name"] not in shot_specs:
-                shot_specs[shot["name"]] = list(shot.get("args", []))
+            if shot and shot.get("name"):
+                if shot.get("url"):
+                    url_specs.setdefault(shot["name"], str(shot["url"]))
+                elif shot["name"] not in shot_specs:
+                    shot_specs[shot["name"]] = list(shot.get("args", []))
 
         crops_sheet_path: str | None = None
         if args.crop:
@@ -436,6 +475,8 @@ def _cmd_extract(args: argparse.Namespace) -> int:
             result_payload["crops_sheet"] = crops_sheet_path
         if shot_specs:
             result_payload["shot_specs"] = shot_specs
+        if url_specs:
+            result_payload["url_specs"] = url_specs
         _emit(result_payload)
         return 0
 
@@ -498,6 +539,7 @@ def build_parser() -> argparse.ArgumentParser:
     cap.add_argument("--devices", help="auto | all-booted | comma-separated UDID/name substrings")
     cap.add_argument("--variants", help="Comma-separated: light,dark,ax-l,ax-xl,ax-xxl,dark-ax-xl")
     cap.add_argument("--shot", action="append", help='Repeatable: "name:--arg1 --arg2"')
+    cap.add_argument("--url", action="append", help='Repeatable warm-app deep-link: "name:scheme://path"')
     cap.add_argument("--current", action="store_true", help="Capture current screen without relaunching")
     cap.add_argument("--name", help="Label for --current capture")
     cap.add_argument("--bundle", help="App bundle ID (auto-detected from *.xcodeproj if omitted)")

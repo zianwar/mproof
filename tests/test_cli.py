@@ -458,8 +458,13 @@ def test_baseline_skips_unchanged_copy_and_writes_jpeg_diff(tmp_path: Path, caps
     assert out["changed_shots"] == ["diff-sim-light"]
     assert out["unchanged_shots"] == ["same-sim-light"]
     assert isinstance(out["elapsed_ms"], int)
+    assert Path(out["changed_sheet"]).is_file()
+    assert out["changed_sheet"].endswith("diff-sim-light.jpg")
     run_dir = Path(out["html"]).parent
     assert not (run_dir / "images" / "baseline-same-sim-light.jpg").exists()
     assert not (run_dir / "images" / "diff-same-sim-light.jpg").exists()
-    assert (run_dir / "images" / "baseline-diff-sim-light.jpg").is_file()
+    baseline_copy = run_dir / "images" / "baseline-diff-sim-light.jpg"
+    assert baseline_copy.is_file()
+    # Hardlinked to base image (zero-copy local baseline)
+    assert baseline_copy.stat().st_ino == (base_imgs / "diff-sim-light.jpg").stat().st_ino
     assert (run_dir / "images" / "diff-diff-sim-light.jpg").is_file()

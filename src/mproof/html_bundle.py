@@ -100,7 +100,7 @@ def write_html_bundle(
             '<html lang="en">',
             "<head>",
             '<meta charset="utf-8" />',
-            '<meta name="viewport" content="width=device-width,initial-scale=1" />',
+            '<meta name="viewport" content="width=device-width,initial-scale=1,maximum-scale=1,viewport-fit=cover" />',
             f"<title>mproof · {manifest['run_id']}</title>",
             head_ui,
             "</head>",

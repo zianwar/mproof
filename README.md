@@ -129,7 +129,17 @@ mproof capture --scale full --devices "17e,pro max" \
   --shot "netflix-detail:--demo-seed --tab-subscriptions --open-preset netflix"
 ```
 
-`--baseline` accepts a local run ID, an `index.html` path, or a published R2 URL. Matched baseline images are copied into `images/baseline-*.jpg` so published bundles remain self-contained, and pixel diffs mask out the status bar.
+`--baseline` accepts a local run ID, an `index.html` path, or a published R2 URL. Unchanged shots skip baseline/diff duplication; changed shots hardlink `images/baseline-*.jpg` locally and emit JPEG diff overlays (`images/diff-*.jpg`) plus a focused `changed_sheet` when only a subset changed.
+
+### Warm-app deep-link capture (`--url`)
+
+If your app supports a debug URL scheme, capture multiple screens without cold-relaunching between them via `xcrun simctl openurl`:
+
+```bash
+mproof capture \
+  --url "home:myapp://home" \
+  --url "settings:myapp://settings"
+```
 
 ### Append an interactive sheet or Maestro screen (`--current --append`)
 

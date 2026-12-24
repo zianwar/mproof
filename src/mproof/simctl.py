@@ -218,6 +218,81 @@ def parse_shot_spec(raw: str) -> tuple[str, list[str]]:
     return slugify(raw), []
 
 
+def parse_url_spec(raw: str) -> tuple[str, str]:
+    if ":" not in raw:
+        raise ValueError(f"Invalid --url spec '{raw}'. Expected 'label:scheme://path'.")
+    name, url = raw.split(":", 1)
+    url = url.strip()
+    if "://" not in url:
+        raise ValueError(f"Invalid URL '{url}' in --url spec '{raw}'. Expected scheme://path.")
+    return slugify(name), url
+
+
+def _app_binary_mtime(app_bundle: Path) -> float | None:
+    if not app_bundle.is_dir():
+        return None
+    binary = app_bundle / app_bundle.stem
+    if binary.is_file():
+        try:
+            return binary.stat().st_mtime
+        except OSError:
+            return None
+    try:
+        return app_bundle.stat().st_mtime
+    except OSError:
+        return None
+
+
+def check_stale_app(
+    udid: str,
+    bundle_id: str,
+    *,
+    search_roots: list[Path] | None = None,
+    min_delta_s: float = 5.0,
+) -> str | None:
+    """Warn if a newer simulator .app exists in DerivedData than what is installed."""
+    proc = _run(["xcrun", "simctl", "get_app_container", udid, bundle_id, "app"], check=False)
+    if proc.returncode != 0:
+        return None
+    installed_path = Path(proc.stdout.strip())
+    installed_mtime = _app_binary_mtime(installed_path)
+    if installed_mtime is None:
+        return None
+    app_name = installed_path.name
+
+    patterns: list[tuple[Path, str]] = []
+    if search_roots is not None:
+        for root in search_roots:
+            patterns.append((root, f"Build/Products/*-iphonesimulator/{app_name}"))
+    else:
+        patterns.append((Path("/tmp"), f"DerivedData-*/Build/Products/*-iphonesimulator/{app_name}"))
+        patterns.append(
+            (Path.home() / "Library" / "Developer" / "Xcode" / "DerivedData", f"*/Build/Products/*-iphonesimulator/{app_name}")
+        )
+
+    newest_path: Path | None = None
+    newest_mtime = installed_mtime
+    for root, glob_pat in patterns:
+        if not root.is_dir():
+            continue
+        try:
+            for candidate in root.glob(glob_pat):
+                mtime = _app_binary_mtime(candidate)
+                if mtime is not None and mtime > newest_mtime + min_delta_s:
+                    newest_mtime = mtime
+                    newest_path = candidate
+        except OSError:
+            continue
+
+    if newest_path is None:
+        return None
+    age_s = int(newest_mtime - installed_mtime)
+    return (
+        f"Installed {app_name} is {age_s}s older than {newest_path}. "
+        f"Re-run with --app '{newest_path}' to capture the latest build."
+    )
+
+
 def _apply_status_bar_override(udid: str) -> None:
     _run(
         [
@@ -264,6 +339,7 @@ def _capture_for_device(
     wait_ui: float,
     keep_status_bar: bool,
     lossless: bool,
+    url_shots: list[tuple[str, str]] | None = None,
 ) -> list[dict[str, Any]]:
     for v in variants:
         if v not in VARIANT_SETTINGS:
@@ -283,12 +359,19 @@ def _capture_for_device(
         _apply_status_bar_override(device.udid)
         applied_status_bar = True
 
+    all_items: list[tuple[str, str, list[str], str | None]] = [
+        ("launch", name, args, None) for name, args in shots
+    ]
+    for name, url in url_shots or []:
+        all_items.append(("url", name, [], url))
+
     captured: list[dict[str, Any]] = []
     pending_conversions: list[tuple[int, Any]] = []
+    app_launched = bool(shots)
 
     with ThreadPoolExecutor(max_workers=2) as conv_pool:
         try:
-            for shot_idx, (shot_name, shot_args) in enumerate(shots):
+            for shot_idx, (kind, shot_name, shot_args, shot_url) in enumerate(all_items):
                 # Snake-order variants on multi-variant runs so the next shot launches
                 # directly into the current appearance/content_size without extra resets.
                 shot_variants = (
@@ -298,31 +381,62 @@ def _capture_for_device(
                 )
 
                 if not current_only:
-                    if not bundle_id:
-                        raise RuntimeError("Bundle ID is required unless --current is set.")
                     first_app, first_cs = VARIANT_SETTINGS[shot_variants[0]]
-                    _run(["xcrun", "simctl", "terminate", device.udid, bundle_id], check=False)
-                    if cur_appearance != first_app:
-                        _run(["xcrun", "simctl", "ui", device.udid, "appearance", first_app], check=False)
-                        cur_appearance = first_app
-                        mutated_appearance = True
-                    if cur_content_size != first_cs:
-                        _run(["xcrun", "simctl", "ui", device.udid, "content_size", first_cs], check=False)
-                        cur_content_size = first_cs
-                        mutated_content_size = True
-                    launched_at = time.monotonic()
-                    _run(["xcrun", "simctl", "launch", device.udid, bundle_id, *shot_args])
-                    # Re-apply status bar override during the launch wait so it costs ~0ms
-                    # and stays locked even if iOS Simulator resets overrides mid-run.
-                    sb_future = None
-                    if not keep_status_bar:
-                        sb_future = conv_pool.submit(_apply_status_bar_override, device.udid)
-                        applied_status_bar = True
-                    remaining = wait_launch - (time.monotonic() - launched_at)
-                    if remaining > 0:
-                        time.sleep(remaining)
-                    if sb_future is not None:
-                        sb_future.result()
+                    if kind == "url" and shot_url is not None:
+                        if cur_appearance != first_app:
+                            _run(["xcrun", "simctl", "ui", device.udid, "appearance", first_app], check=False)
+                            cur_appearance = first_app
+                            mutated_appearance = True
+                        if cur_content_size != first_cs:
+                            _run(["xcrun", "simctl", "ui", device.udid, "content_size", first_cs], check=False)
+                            cur_content_size = first_cs
+                            mutated_content_size = True
+                        if not app_launched and bundle_id:
+                            launched_at = time.monotonic()
+                            _run(["xcrun", "simctl", "launch", device.udid, bundle_id], check=False)
+                            sb_future = None
+                            if not keep_status_bar and not applied_status_bar:
+                                sb_future = conv_pool.submit(_apply_status_bar_override, device.udid)
+                                applied_status_bar = True
+                            remaining = wait_launch - (time.monotonic() - launched_at)
+                            if remaining > 0:
+                                time.sleep(remaining)
+                            if sb_future is not None:
+                                sb_future.result()
+                            app_launched = True
+                        _run(["xcrun", "simctl", "openurl", device.udid, shot_url])
+                        if not keep_status_bar and not applied_status_bar:
+                            _apply_status_bar_override(device.udid)
+                            applied_status_bar = True
+                        nav_wait = min(wait_ui, 0.35) if wait_ui > 0 else 0.0
+                        if nav_wait > 0:
+                            time.sleep(nav_wait)
+                    else:
+                        if not bundle_id:
+                            raise RuntimeError("Bundle ID is required unless --current is set.")
+                        _run(["xcrun", "simctl", "terminate", device.udid, bundle_id], check=False)
+                        if cur_appearance != first_app:
+                            _run(["xcrun", "simctl", "ui", device.udid, "appearance", first_app], check=False)
+                            cur_appearance = first_app
+                            mutated_appearance = True
+                        if cur_content_size != first_cs:
+                            _run(["xcrun", "simctl", "ui", device.udid, "content_size", first_cs], check=False)
+                            cur_content_size = first_cs
+                            mutated_content_size = True
+                        launched_at = time.monotonic()
+                        _run(["xcrun", "simctl", "launch", device.udid, bundle_id, *shot_args])
+                        # Re-apply status bar override during the launch wait so it costs ~0ms
+                        # and stays locked even if iOS Simulator resets overrides mid-run.
+                        sb_future = None
+                        if not keep_status_bar:
+                            sb_future = conv_pool.submit(_apply_status_bar_override, device.udid)
+                            applied_status_bar = True
+                        remaining = wait_launch - (time.monotonic() - launched_at)
+                        if remaining > 0:
+                            time.sleep(remaining)
+                        if sb_future is not None:
+                            sb_future.result()
+                        app_launched = True
 
                 for v_idx, variant in enumerate(shot_variants):
                     appearance, content_size = VARIANT_SETTINGS[variant]
@@ -404,6 +518,8 @@ def _capture_for_device(
                         "height": height,
                         "bytes": 0,
                     }
+                    if shot_url is not None:
+                        shot_entry["url"] = shot_url
                     if blank:
                         shot_entry["blank"] = True
                     idx = len(captured)
@@ -444,6 +560,7 @@ def capture_shots(
     wait_ui: float = 0.9,
     keep_status_bar: bool = False,
     lossless: bool = False,
+    url_shots: list[tuple[str, str]] | None = None,
 ) -> list[dict[str, Any]]:
     images_dir.mkdir(parents=True, exist_ok=True)
 
@@ -460,6 +577,7 @@ def capture_shots(
             wait_ui,
             keep_status_bar,
             lossless,
+            url_shots=url_shots,
         )
 
     if len(devices) == 1:

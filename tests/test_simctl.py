@@ -6,9 +6,11 @@ from PIL import Image
 from mproof.simctl import (
     SimDevice,
     _capture_for_device,
+    check_stale_app,
     detect_bundle_id,
     parse_available_iphones,
     parse_shot_spec,
+    parse_url_spec,
     resolve_devices,
 )
 
@@ -142,3 +144,77 @@ def test_capture_for_device_skips_redundant_ui_writes_and_snake_orders(tmp_path:
     # Because Shot 2 ends back on light/large, no extra restore ui writes are needed in finally
     ui_writes_std = [c for c in calls if c[:3] == ["xcrun", "simctl", "ui"] and len(c) == 6]
     assert len(ui_writes_std) == 6  # (dark, light+ax-xl) on shot1 + (light+dark, large) on shot2
+
+
+def test_parse_url_spec_and_url_capture_uses_openurl(tmp_path: Path) -> None:
+    assert parse_url_spec("Home View:pipit://home") == ("home-view", "pipit://home")
+    try:
+        parse_url_spec("missing-colon")
+    except ValueError:
+        pass
+    else:
+        raise AssertionError("Expected ValueError for invalid --url spec")
+
+    calls: list[list[str]] = []
+
+    def fake_run(cmd: list[str], check: bool = True):
+        calls.append(cmd)
+        if cmd[:3] == ["xcrun", "simctl", "ui"] and len(cmd) == 5:
+            val = "light" if cmd[4] == "appearance" else "large"
+            return type("R", (), {"returncode": 0, "stdout": val + "\n", "stderr": ""})()
+        if cmd[:3] == ["xcrun", "simctl", "io"] and "screenshot" in cmd:
+            out_path = Path(cmd[-1])
+            out_path.parent.mkdir(parents=True, exist_ok=True)
+            im = Image.new("RGB", (60, 120), (20, 40, 80))
+            for y in range(20, 80):
+                for x in range(10, 50):
+                    im.putpixel((x, y), (200, 100, 50))
+            im.save(out_path, format="PNG")
+        return type("R", (), {"returncode": 0, "stdout": "", "stderr": ""})()
+
+    dev = SimDevice(udid="U-1", name="iPhone 18 Pro", runtime="iOS-27-3", state="Booted")
+    with patch("mproof.simctl._run", side_effect=fake_run):
+        shots = _capture_for_device(
+            device=dev,
+            bundle_id="com.example.app",
+            shots=[],
+            url_shots=[("home", "myapp://home"), ("settings", "myapp://settings")],
+            variants=["light"],
+            current_only=False,
+            images_dir=tmp_path / "url",
+            app_path=None,
+            wait_launch=0.0,
+            wait_ui=0.0,
+            keep_status_bar=True,
+            lossless=False,
+        )
+    assert [s["url"] for s in shots] == ["myapp://home", "myapp://settings"]
+    assert not any(c[:3] == ["xcrun", "simctl", "terminate"] for c in calls)
+    openurl_calls = [c for c in calls if c[:3] == ["xcrun", "simctl", "openurl"]]
+    assert len(openurl_calls) == 2
+    assert openurl_calls[0][-1] == "myapp://home"
+    assert openurl_calls[1][-1] == "myapp://settings"
+
+
+def test_check_stale_app_warns_when_derived_data_newer(tmp_path: Path) -> None:
+    import os
+
+    installed = tmp_path / "installed" / "Demo.app"
+    installed.mkdir(parents=True)
+    inst_bin = installed / "Demo"
+    inst_bin.write_bytes(b"old")
+    os.utime(inst_bin, (1000, 1000))
+
+    dd_root = tmp_path / "dd"
+    newer_app = dd_root / "Build" / "Products" / "Debug-iphonesimulator" / "Demo.app"
+    newer_app.mkdir(parents=True)
+    newer_bin = newer_app / "Demo"
+    newer_bin.write_bytes(b"new")
+    os.utime(newer_bin, (1120, 1120))
+
+    fake_proc = type("R", (), {"returncode": 0, "stdout": str(installed) + "\n", "stderr": ""})()
+    with patch("mproof.simctl._run", return_value=fake_proc):
+        warning = check_stale_app("U-1", "com.example.demo", search_roots=[dd_root])
+    assert warning is not None
+    assert "120s older" in warning
+    assert str(newer_app) in warning

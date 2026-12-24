@@ -17,11 +17,13 @@ Run `capture`, `publish`, and `config` with `BypassSandbox: true` (simulator XPC
    - `--scale standard`: 1 device (latest `iPhone Pro`), `light,dark,ax-xl` — when explicitly checking Dark Mode or Dynamic Type.
    - `--scale full`: all booted sims, `light,dark,ax-xl` — reserve for **final validation** or when the user asks for multi-device/font verification (pass `--devices "17e,18 pro,18 pro max"` to target specific sims).
    - `--scale auto`: let `mproof` choose from `git diff` + Swift type fan-out.
-2. **Capture** *(key flags: `--shot "label:--arg1 --arg2"` repeatable, `--app <path/to/App.app>`, `--devices <spec>`, `--variants light,dark,ax-xl`, `--baseline <prev-run-id|url>`, `--append <run-id|url>`, `--out-dir <dir>`, `--publish`)*:
+2. **Capture** *(key flags: `--shot "label:--arg1 --arg2"` repeatable, `--url "label:scheme://path"` repeatable warm-app deep-links, `--app <path/to/App.app>`, `--devices <spec>`, `--variants light,dark,ax-xl`, `--baseline <prev-run-id|url>`, `--append <run-id|url>`, `--out-dir <dir>`, `--publish`)*:
    - Fast iteration (default): `mproof capture [--app <App.app>] --shot "label:--arg1 --arg2" [--publish]`
+   - Warm-app deep-links (5–10× faster multi-screen when the app supports a URL scheme): `mproof capture --url "home:myapp://home" --url "settings:myapp://settings"`
    - Already on screen (sheets/flows): `mproof capture --current --name "label" [--append <run-id>]`
 3. **Inspect without reading HTML:**
-   - Read only the `sheet` image (or a single shot via `mproof extract <run-id> --shot <id>`) returned in JSON. Never read `index.html`, and never dump full `--manifest` just to locate the sheet (use `mproof extract <run-id> --sheet`).
+   - Read only the `changed_sheet` (if returned with `--baseline` when a subset changed) or `sheet` image (or a single shot via `mproof extract <run-id> --shot <id>`) returned in JSON. Never read `index.html`, and never dump full `--manifest` just to locate the sheet (use `mproof extract <run-id> --sheet`).
+   - Check `warnings` in JSON (e.g., stale installed simulator `.app` vs a newer build in DerivedData).
    - Share the published R2 `url` (or local `html` path) with the user.
 4. **Address feedback:**
    - From a saved HTML file or run URL: `mproof extract <run-id|path/to/index.html|run-url> --feedback --crop`.
