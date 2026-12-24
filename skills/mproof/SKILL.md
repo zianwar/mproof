@@ -23,5 +23,5 @@ Zero-config CLI for iOS visual proof (`mproof capture`, `mproof extract`, `mproo
    - Read only the `sheet` image (or a single `--shot` image) returned in JSON. Never read `index.html`.
    - Share the `html` path (or R2 `url` if published with `--publish`) with the user.
 4. **Address feedback:**
-   - Run `mproof extract <run-id|path/to/index.html> --feedback --crop`.
-   - Inspect the returned open comments and tiny `crop_path` images, fix the code, and re-capture with `--baseline <run-id>`.
+   - Run `mproof extract <run-id|path/to/index.html|run-url> --feedback --crop` (remote run URLs are auto-cached locally under `.mproof/<run-id>/`).
+   - Inspect the returned open comments and tiny `crop_path` images, fix the code, and re-capture with `--baseline <run-id|run-url>`.

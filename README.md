@@ -118,10 +118,12 @@ mproof capture --current --name "paywall-sheet" --scale standard --append 202612
 
 ![Lightbox review modal with pinned feedback](docs/images/gallery-lightbox.png)
 
-4. Point your agent at the run ID or saved HTML file—it runs `mproof extract` to pull **only open comments** plus cropped crosshair patches around each pin (never reading the HTML file itself):
+4. Point your agent at the run ID, saved HTML file, or published run URL—it runs `mproof extract` (auto-downloading missing remote bundles into `.mproof/<run-id>/`) to pull **only open comments** plus cropped crosshair patches around each pin (never reading the HTML file itself):
 
 ```bash
 mproof extract .mproof/20261224-040547/index.html --feedback --crop
+# Or directly from a published R2 run URL (cached locally automatically):
+mproof extract https://proofs.example.com/mproof/20261224-040547/index.html --feedback --crop
 ```
 
 ```json
@@ -207,8 +209,8 @@ Inside `index.html`, structured state lives in two JSON script tags:
 | `--variants` | from scale | Comma-separated: `light`, `dark`, `ax-l`, `ax-xl`, `ax-xxl`, `dark-ax-xl` |
 | `--bundle` | auto-detect | Override app bundle ID (auto-detected from `*.xcodeproj`) |
 | `--app` | none | Optional `.app` bundle path to install before capturing |
-| `--baseline` | none | Prior run ID or `index.html` path for pixel diff & before/after slider |
-| `--append` | none | Append new shots into an existing run ID |
+| `--baseline` | none | Prior run ID, `index.html` path, or remote run URL for pixel diff & before/after slider |
+| `--append` | none | Append new shots into an existing run ID or remote run URL |
 | `--out-dir` | `.mproof` | Output root directory |
 | `--wait-launch` | `1.0` | Initial seconds after launch before frame-settle check |
 | `--wait-ui` | `0.9` | Seconds after live appearance / Dynamic Type change |
@@ -216,7 +218,7 @@ Inside `index.html`, structured state lives in two JSON script tags:
 | `--lossless` | off | Save full-res PNGs instead of quality-88 JPEGs |
 | `--publish` | off | Upload the bundle to Cloudflare R2 immediately after capture |
 
-### `mproof extract <run-id|path/to/index.html>`
+### `mproof extract <run-id|path/to/index.html|run-url>`
 
 | Flag | Description |
 | :--- | :--- |

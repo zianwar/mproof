@@ -14,6 +14,7 @@ from mproof.autoscale import determine_auto_scale
 from mproof.html_bundle import extract_section, write_html_bundle
 from mproof.imaging import build_contact_sheet, compute_diff, crop_pin_patch
 from mproof.publish import publish_run
+from mproof.remote import fetch_remote_run, is_run_url
 from mproof.simctl import capture_shots, detect_bundle_id, parse_shot_spec, resolve_devices
 
 SCALE_DEFAULTS: dict[str, tuple[str, list[str]]] = {
@@ -32,6 +33,8 @@ def _make_run_id() -> str:
 
 
 def _resolve_target_html(target: str, out_dir: Path) -> tuple[Path, Path]:
+    if is_run_url(target):
+        return fetch_remote_run(target, out_dir)
     candidate = Path(target)
     if candidate.is_file():
         return candidate, candidate.parent
@@ -58,9 +61,13 @@ def _cmd_capture(args: argparse.Namespace) -> int:
     existing_manifest: dict[str, Any] | None = None
     existing_feedback: dict[str, Any] | None = None
     if args.append:
-        run_id = args.append
-        run_dir = out_dir / run_id
-        html_path = run_dir / "index.html"
+        if is_run_url(args.append):
+            html_path, run_dir = fetch_remote_run(args.append, out_dir)
+            run_id = run_dir.name
+        else:
+            run_id = args.append
+            run_dir = out_dir / run_id
+            html_path = run_dir / "index.html"
         if html_path.is_file():
             existing_manifest = extract_section(html_path, "mproof-manifest")
             existing_feedback = extract_section(html_path, "mproof-feedback")
@@ -263,8 +270,8 @@ def build_parser() -> argparse.ArgumentParser:
     cap.add_argument("--name", help="Label for --current capture")
     cap.add_argument("--bundle", help="App bundle ID (auto-detected from *.xcodeproj if omitted)")
     cap.add_argument("--app", help="Optional .app path to install before capture")
-    cap.add_argument("--baseline", help="Prior run-id or HTML path for pixel diff & slider")
-    cap.add_argument("--append", help="Append shots into an existing run-id")
+    cap.add_argument("--baseline", help="Prior run-id, HTML path, or run-url for pixel diff & slider")
+    cap.add_argument("--append", help="Append shots into an existing run-id or run-url")
     cap.add_argument("--out-dir", default=".mproof", help="Root output directory (default: .mproof)")
     cap.add_argument("--wait-launch", type=float, default=1.0)
     cap.add_argument("--wait-ui", type=float, default=0.9)
@@ -277,7 +284,7 @@ def build_parser() -> argparse.ArgumentParser:
     cap.set_defaults(func=_cmd_capture)
 
     ext = sub.add_parser("extract", help="Extract manifest, feedback, or image paths without reading HTML.")
-    ext.add_argument("target", help="Run ID in .mproof/ or path to index.html")
+    ext.add_argument("target", help="Run ID in .mproof/, local index.html path, or remote run URL")
     ext.add_argument("--out-dir", default=".mproof")
     ext.add_argument("--manifest", action="store_true")
     ext.add_argument("--feedback", action="store_true")
