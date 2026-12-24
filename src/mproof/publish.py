@@ -1,0 +1,80 @@
+"""Optional Cloudflare R2 publishing via wrangler."""
+
+from __future__ import annotations
+
+import mimetypes
+import subprocess
+from concurrent.futures import ThreadPoolExecutor, as_completed
+from pathlib import Path
+from typing import Any
+
+CONTENT_TYPES = {
+    ".html": "text/html; charset=utf-8",
+    ".jpg": "image/jpeg",
+    ".jpeg": "image/jpeg",
+    ".png": "image/png",
+    ".webp": "image/webp",
+    ".json": "application/json; charset=utf-8",
+}
+
+
+def _content_type(path: Path) -> str:
+    return CONTENT_TYPES.get(
+        path.suffix.lower(),
+        mimetypes.guess_type(str(path))[0] or "application/octet-stream",
+    )
+
+
+def _upload_file(bucket: str, key: str, file_path: Path) -> str:
+    cmd = [
+        "wrangler",
+        "r2",
+        "object",
+        "put",
+        f"{bucket}/{key}",
+        "--file",
+        str(file_path),
+        "--remote",
+        "--content-type",
+        _content_type(file_path),
+    ]
+    proc = subprocess.run(cmd, capture_output=True, text=True)
+    if proc.returncode != 0:
+        err = (proc.stderr or proc.stdout).strip()
+        raise RuntimeError(f"wrangler upload failed for {key}: {err}")
+    return key
+
+
+def publish_run(
+    run_dir: Path,
+    bucket: str,
+    public_url: str,
+    prefix: str = "",
+) -> dict[str, Any]:
+    if not run_dir.is_dir():
+        raise FileNotFoundError(f"Run directory not found: {run_dir}")
+    index_html = run_dir / "index.html"
+    if not index_html.is_file():
+        raise FileNotFoundError(f"index.html not found in {run_dir}")
+
+    files: list[Path] = [index_html]
+    images_dir = run_dir / "images"
+    if images_dir.is_dir():
+        for p in sorted(images_dir.rglob("*")):
+            if p.is_file() and not p.name.startswith("."):
+                files.append(p)
+
+    clean_prefix = prefix.strip("/")
+    run_prefix = f"{clean_prefix}/{run_dir.name}" if clean_prefix else run_dir.name
+
+    uploaded: list[str] = []
+    with ThreadPoolExecutor(max_workers=6) as pool:
+        futures = {
+            pool.submit(_upload_file, bucket, f"{run_prefix}/{f.relative_to(run_dir).as_posix()}", f): f
+            for f in files
+        }
+        for future in as_completed(futures):
+            uploaded.append(future.result())
+
+    url = f"{public_url.rstrip('/')}/{run_prefix}/index.html"
+    return {"url": url, "uploaded": len(uploaded), "prefix": run_prefix}

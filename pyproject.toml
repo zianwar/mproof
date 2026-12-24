@@ -1,0 +1,27 @@
+[build-system]
+requires = ["hatchling>=1.24"]
+build-backend = "hatchling.build"
+
+[project]
+name = "mproof"
+version = "0.1.0"
+description = "Zero-config iOS visual-proof CLI with self-contained HTML review bundles, section extraction, and R2 publishing."
+readme = "README.md"
+requires-python = ">=3.11"
+dependencies = [
+    "pillow>=10.0",
+]
+
+[project.optional-dependencies]
+dev = [
+    "pytest>=8.0",
+]
+
+[project.scripts]
+mproof = "mproof.cli:main"
+
+[tool.hatch.build.targets.wheel]
+packages = ["src/mproof"]
+
+[tool.pytest.ini_options]
+testpaths = ["tests"]
