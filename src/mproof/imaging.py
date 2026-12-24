@@ -202,11 +202,9 @@ def crop_rect_patch(
 
         patch = rgb.crop((left, top, right, bottom))
         draw = ImageDraw.Draw(patch)
-        draw.rectangle(
-            (rx0 - left, ry0 - top, rx1 - left, ry1 - top),
-            outline=(239, 68, 68),
-            width=3,
-        )
+        x0, y0, x1, y1 = rx0 - left, ry0 - top, rx1 - left, ry1 - top
+        draw.rectangle((x0 - 2, y0 - 2, x1 + 2, y1 + 2), outline=(255, 255, 255), width=2)
+        draw.rectangle((x0, y0, x1, y1), outline=(239, 68, 68), width=4)
 
         out_path.parent.mkdir(parents=True, exist_ok=True)
         patch.save(out_path, format="PNG", optimize=True)
