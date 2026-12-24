@@ -50,6 +50,75 @@ def convert_shot(png_path: Path, out_path: Path, lossless: bool = False) -> tupl
     return width, height, out_path.stat().st_size
 
 
+VARIANT_BADGE_COLORS: dict[str, tuple[tuple[int, int, int], tuple[int, int, int]]] = {
+    "light": ((226, 232, 240), (15, 23, 42)),
+    "dark": ((51, 65, 85), (241, 245, 249)),
+    "ax-l": ((254, 243, 199), (146, 64, 14)),
+    "ax-xl": ((253, 230, 138), (120, 53, 15)),
+    "ax-xxl": ((252, 211, 77), (120, 53, 15)),
+    "dark-ax-xl": ((99, 102, 241), (255, 255, 255)),
+}
+
+
+def order_shots(shots: list[dict[str, Any]]) -> list[dict[str, Any]]:
+    """Return shots ordered consistently by (screen, device, variant) preserving first-seen order."""
+    screen_order: list[str] = []
+    device_order: list[str] = []
+    variant_order: list[str] = []
+    for s in shots:
+        if s["name"] not in screen_order:
+            screen_order.append(s["name"])
+        if s["device"] not in device_order:
+            device_order.append(s["device"])
+        if s["variant"] not in variant_order:
+            variant_order.append(s["variant"])
+    return sorted(
+        shots,
+        key=lambda s: (
+            screen_order.index(s["name"]),
+            device_order.index(s["device"]),
+            variant_order.index(s["variant"]),
+        ),
+    )
+
+
+def _sheet_placements(shots: list[dict[str, Any]]) -> tuple[list[tuple[int, int, dict[str, Any]]], int, int]:
+    """Compute (row, col, shot) placements so sparse/appended rows align to (device, variant) columns."""
+    screen_order: list[str] = []
+    device_order: list[str] = []
+    variant_order: list[str] = []
+    for s in shots:
+        if s["name"] not in screen_order:
+            screen_order.append(s["name"])
+        if s["device"] not in device_order:
+            device_order.append(s["device"])
+        if s["variant"] not in variant_order:
+            variant_order.append(s["variant"])
+
+    ordered = order_shots(shots)
+    n_screens = len(screen_order)
+    n_devices = len(device_order)
+    n_variants = len(variant_order)
+
+    if n_screens > 1 and 2 <= n_devices * n_variants <= 6:
+        cols = n_devices * n_variants
+        placements: list[tuple[int, int, dict[str, Any]]] = []
+        for s in ordered:
+            r = screen_order.index(s["name"])
+            c = device_order.index(s["device"]) * n_variants + variant_order.index(s["variant"])
+            placements.append((r, c, s))
+        return placements, n_screens, cols
+
+    if 2 <= n_variants <= 6:
+        cols = min(n_variants, len(ordered))
+    else:
+        cols = min(4, len(ordered))
+    cols = max(1, cols)
+    placements = [(idx // cols, idx % cols, s) for idx, s in enumerate(ordered)]
+    rows = math.ceil(len(ordered) / cols)
+    return placements, rows, cols
+
+
 def build_contact_sheet(
     shots: list[dict[str, Any]],
     run_dir: Path,
@@ -60,47 +129,75 @@ def build_contact_sheet(
     if len(shots) == 1:
         return shots[0]["image"]
 
-    loaded: list[tuple[str, Image.Image]] = []
-    for shot in shots:
-        img_path = run_dir / shot["image"]
-        if not img_path.is_file():
-            continue
-        with Image.open(img_path) as im:
+    available = [s for s in shots if (run_dir / s["image"]).is_file()]
+    if not available:
+        return ""
+
+    placements, rows, cols = _sheet_placements(available)
+    loaded: list[tuple[int, int, dict[str, Any], Image.Image]] = []
+    for r, c, shot in placements:
+        with Image.open(run_dir / shot["image"]) as im:
             rgb = im.convert("RGB")
             ratio = cell_width / max(rgb.width, 1)
             resized = rgb.resize(
                 (cell_width, max(1, int(rgb.height * ratio))),
                 Image.Resampling.LANCZOS,
             )
-            label = f"{shot['name']} · {shot['device']} · {shot['variant']}"
-            loaded.append((label, resized))
+            loaded.append((r, c, shot, resized))
 
-    if not loaded:
-        return ""
-
-    cols = min(4, len(loaded))
-    rows = math.ceil(len(loaded) / cols)
     pad = 16
-    header = 38
-    cell_h = max(im.height for _, im in loaded)
-    font = _load_label_font(18)
+    header = 44
+    cell_h = max(im.height for _, _, _, im in loaded)
+    title_font = _load_label_font(16)
+    badge_font = _load_label_font(13)
 
     total_w = pad + cols * (cell_width + pad)
     total_h = pad + rows * (header + cell_h + pad)
-    sheet = Image.new("RGB", (total_w, total_h), (20, 22, 26))
+    sheet = Image.new("RGB", (total_w, total_h), (15, 17, 21))
     draw = ImageDraw.Draw(sheet)
 
-    for idx, (label, im) in enumerate(loaded):
-        r = idx // cols
-        c = idx % cols
+    for r, c, shot, im in loaded:
         x = pad + c * (cell_width + pad)
         y = pad + r * (header + cell_h + pad)
-        draw.text((x + 4, y + 8), label[:46], fill=(235, 240, 245), font=font)
+        right_cursor = x + cell_width
+
+        variant = str(shot.get("variant", ""))
+        badge_text = variant.upper()
+        bg_col, fg_col = VARIANT_BADGE_COLORS.get(variant, ((71, 85, 105), (248, 250, 252)))
+        bbox = draw.textbbox((0, 0), badge_text, font=badge_font)
+        bw = (bbox[2] - bbox[0]) + 14
+        bh = 22
+        bx = right_cursor - bw
+        by = y + 10
+        draw.rounded_rectangle((bx, by, bx + bw, by + bh), radius=6, fill=bg_col)
+        draw.text((bx + 7, by + 3), badge_text, fill=fg_col, font=badge_font)
+        right_cursor = bx - 6
+
+        diff_pct = shot.get("diff_pct")
+        if isinstance(diff_pct, (int, float)):
+            diff_text = f"Δ{diff_pct:.1f}%"
+            changed = diff_pct > 0.05
+            d_bg = (127, 29, 29) if changed else (30, 41, 59)
+            d_fg = (254, 202, 202) if changed else (148, 163, 184)
+            dbbox = draw.textbbox((0, 0), diff_text, font=badge_font)
+            dw = (dbbox[2] - dbbox[0]) + 12
+            dx = right_cursor - dw
+            draw.rounded_rectangle((dx, by, dx + dw, by + bh), radius=6, fill=d_bg)
+            draw.text((dx + 6, by + 3), diff_text, fill=d_fg, font=badge_font)
+            right_cursor = dx - 6
+
+        title = f"{shot['name']} · {shot['device']}"
+        avail_w = max(80, right_cursor - x - 4)
+        max_chars = max(10, int(avail_w / 9))
+        if len(title) > max_chars:
+            title = title[: max_chars - 1] + "…"
+        draw.text((x + 2, y + 12), title, fill=(238, 241, 246), font=title_font)
+
         sheet.paste(im, (x, y + header))
 
     out_path = run_dir / "images" / "sheet.jpg"
     out_path.parent.mkdir(parents=True, exist_ok=True)
-    sheet.save(out_path, format="JPEG", quality=82, optimize=True)
+    sheet.save(out_path, format="JPEG", quality=84, optimize=True)
     return "images/sheet.jpg"
 
 

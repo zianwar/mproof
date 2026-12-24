@@ -2,6 +2,7 @@
 
 from __future__ import annotations
 
+import hashlib
 import json
 import mimetypes
 import subprocess
@@ -53,11 +54,16 @@ def _upload_file(bucket: str, key: str, file_path: Path) -> str:
     return key
 
 
+def _sha256(path: Path) -> str:
+    return hashlib.sha256(path.read_bytes()).hexdigest()
+
+
 def publish_run(
     run_dir: Path,
     bucket: str,
     public_url: str,
     prefix: str = "",
+    force: bool = False,
 ) -> dict[str, Any]:
     if not run_dir.is_dir():
         raise FileNotFoundError(f"Run directory not found: {run_dir}")
@@ -78,17 +84,55 @@ def publish_run(
     clean_prefix = prefix.strip("/")
     run_prefix = f"{clean_prefix}/{run_dir.name}" if clean_prefix else run_dir.name
 
+    cache_path = run_dir / ".published.json"
+    cache_key = f"{bucket}/{run_prefix}"
+    prev_hashes: dict[str, str] = {}
+    if not force and cache_path.is_file():
+        try:
+            cache_data = json.loads(cache_path.read_text(encoding="utf-8"))
+            if isinstance(cache_data, dict) and isinstance(cache_data.get(cache_key), dict):
+                prev_hashes = cache_data[cache_key]
+        except (OSError, ValueError):
+            prev_hashes = {}
+
+    to_upload: list[tuple[str, str, Path, str]] = []
+    new_hashes: dict[str, str] = {}
+    skipped = 0
+    for f in files:
+        rel = f.relative_to(run_dir).as_posix()
+        digest = _sha256(f)
+        new_hashes[rel] = digest
+        if not force and prev_hashes.get(rel) == digest:
+            skipped += 1
+            continue
+        to_upload.append((f"{run_prefix}/{rel}", rel, f, digest))
+
     uploaded: list[str] = []
-    with ThreadPoolExecutor(max_workers=6) as pool:
-        futures = {
-            pool.submit(_upload_file, bucket, f"{run_prefix}/{f.relative_to(run_dir).as_posix()}", f): f
-            for f in files
-        }
-        for future in as_completed(futures):
-            uploaded.append(future.result())
+    if to_upload:
+        with ThreadPoolExecutor(max_workers=min(10, len(to_upload))) as pool:
+            futures = {
+                pool.submit(_upload_file, bucket, obj_key, f): rel
+                for obj_key, rel, f, _ in to_upload
+            }
+            for future in as_completed(futures):
+                uploaded.append(future.result())
+
+    try:
+        existing_cache: dict[str, Any] = {}
+        if cache_path.is_file():
+            parsed = json.loads(cache_path.read_text(encoding="utf-8"))
+            if isinstance(parsed, dict):
+                existing_cache = parsed
+        existing_cache[cache_key] = new_hashes
+        cache_path.write_text(json.dumps(existing_cache, indent=2) + "\n", encoding="utf-8")
+    except OSError:
+        pass
 
     url = f"{public_url.rstrip('/')}/{run_prefix}/index.html"
-    return {"url": url, "uploaded": len(uploaded), "prefix": run_prefix}
+    res: dict[str, Any] = {"url": url, "uploaded": len(uploaded), "prefix": run_prefix}
+    if skipped:
+        res["skipped"] = skipped
+    return res
 
 
 def _infer_zone(public_url: str) -> str | None:

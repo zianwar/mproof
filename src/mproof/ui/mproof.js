@@ -8,46 +8,73 @@
     <h1>mproof</h1>
     <span class="badge" id="run-id-badge"></span>
     <span class="badge accent" id="scale-badge"></span>
-    <span class="badge" id="comment-count-badge">0 open comments</span>
+    <button type="button" class="badge clickable" id="comment-count-badge">0 open comments</button>
   </div>
   <div class="actions">
-    <button id="btn-copy">Copy Feedback JSON</button>
-    <button class="primary" id="btn-save">Save HTML</button>
+    <button type="button" id="btn-copy">Copy JSON</button>
+    <button type="button" id="btn-save">Save HTML</button>
+    <button type="button" class="primary" id="btn-copy-prompt">Copy Agent Prompt</button>
   </div>
 </header>
 <div class="filters" id="filters"></div>
-<main class="grid" id="grid"></main>
+<main class="gallery" id="gallery"></main>
 
 <div class="modal" id="modal">
   <div class="stage">
     <div class="stage-toolbar">
-      <strong id="modal-title" style="font-size:13px"></strong>
-      <button id="btn-view-current">Current</button>
-      <button id="btn-view-compare" style="display:none">Before / After</button>
-      <button id="btn-view-diff" style="display:none">Diff Overlay</button>
-      <input type="range" id="compare-slider" min="0" max="100" value="50" style="display:none;width:140px" />
-      <button id="btn-close">Close (Esc)</button>
-    </div>
-    <div class="canvas-box pin-mode" id="canvas-box">
-      <img id="modal-img" alt="" />
-      <div class="compare-overlay" id="compare-overlay" style="display:none">
-        <img id="compare-img" alt="" />
+      <div class="toolbar-left">
+        <button type="button" id="btn-prev" title="Previous shot (←)">←</button>
+        <span class="nav-counter" id="nav-counter"></span>
+        <button type="button" id="btn-next" title="Next shot (→)">→</button>
+        <strong id="modal-title" style="font-size:13px;margin-left:4px"></strong>
       </div>
-      <div class="compare-line" id="compare-line" style="display:none"></div>
-      <div id="modal-pins"></div>
+      <div class="toolbar-right">
+        <div class="seg-group" id="modal-device-switch" style="display:none"></div>
+        <div class="seg-group" id="modal-variant-switch" style="display:none"></div>
+        <div class="seg-group" id="modal-compare-switch" style="display:none">
+          <button type="button" class="seg-btn active" data-mode="current">Current</button>
+          <button type="button" class="seg-btn" data-mode="compare" id="btn-view-compare">Slider</button>
+          <button type="button" class="seg-btn" data-mode="sbs" id="btn-view-sbs">Side-by-Side</button>
+          <button type="button" class="seg-btn" data-mode="diff" id="btn-view-diff">Diff</button>
+        </div>
+        <input type="range" id="compare-slider" min="0" max="100" value="50" style="display:none;width:120px" />
+        <button type="button" id="btn-close">Close (Esc)</button>
+      </div>
     </div>
-    <div style="font-size:11px;color:var(--muted);margin-top:8px">Click to pin, or press and drag to select an area. Esc clears selection, then closes.</div>
+    <div class="stage-body">
+      <div class="canvas-box pin-mode" id="canvas-box">
+        <img id="modal-img" alt="" />
+        <div class="compare-overlay" id="compare-overlay" style="display:none">
+          <img id="compare-img" alt="" />
+        </div>
+        <div class="compare-line" id="compare-line" style="display:none"></div>
+        <div class="compare-tag left" id="compare-tag-left">Before</div>
+        <div class="compare-tag right" id="compare-tag-right">After</div>
+        <div id="modal-pins"></div>
+      </div>
+      <div class="side-by-side" id="sbs-box">
+        <div class="sbs-col"><span class="sbs-label">Before</span><img id="sbs-before" alt="" /></div>
+        <div class="sbs-col"><span class="sbs-label">After</span><img id="sbs-after" alt="" /></div>
+      </div>
+    </div>
+    <div class="stage-hint">Click to pin or drag to select an area · ← → navigate · 1–9 switch variant · ⌘↵ add · Esc clear / close</div>
   </div>
   <aside class="sidebar">
-    <h2>Feedback</h2>
+    <div class="sidebar-head">
+      <h2>Feedback</h2>
+      <div class="seg-group" id="sidebar-scope">
+        <button type="button" class="seg-btn active" data-scope="shot">This shot</button>
+        <button type="button" class="seg-btn" data-scope="all">All open</button>
+      </div>
+    </div>
     <div class="comment-form">
       <div style="font-size:11px;color:var(--muted)" id="pin-coord-label">Shot-level note (click to pin or drag area)</div>
       <div class="tag-row" id="tag-row">
         <button type="button" class="tag-btn active" data-tag="fix">🐛 Fix</button>
         <button type="button" class="tag-btn" data-tag="polish">✨ Polish</button>
       </div>
-      <textarea id="comment-note" rows="3" placeholder="Describe what to adjust..."></textarea>
-      <button class="primary" id="btn-add-comment">Add Comment</button>
+      <textarea id="comment-note" rows="3" placeholder="Describe what to adjust... (⌘↵ to add)"></textarea>
+      <button type="button" class="primary" id="btn-add-comment">Add Comment</button>
     </div>
     <div class="comment-list" id="comment-list"></div>
   </aside>
@@ -78,32 +105,49 @@
   if (!Array.isArray(feedback.comments)) feedback.comments = [];
 
   const TAG_EMOJI = { fix: "🐛", polish: "✨" };
-  let activeFilter = "all";
+  const filters = { screen: "all", variant: "all", device: "all", commentedOnly: false, changedOnly: false };
   let activeShot = null;
   let activeTag = "fix";
   let pendingPin = null;
   let pendingRect = null;
   let dragStart = null;
   let viewMode = "current";
+  let sidebarScope = "shot";
+  let highlightedCommentId = null;
 
   const el = (id) => document.getElementById(id);
   const safeJson = (obj) => JSON.stringify(obj).replace(/<\//g, "<\\/");
+  const esc = (s) => String(s ?? "").replace(/[&<>"']/g, (ch) => ({ "&": "&amp;", "<": "&lt;", ">": "&gt;", '"': "&quot;", "'": "&#39;" }[ch]));
+
   let toastTimer = null;
   const toast = (msg) => {
     const t = el("toast");
     t.textContent = msg;
     t.style.display = "block";
     if (toastTimer) clearTimeout(toastTimer);
-    toastTimer = setTimeout(() => (t.style.display = "none"), 1800);
+    toastTimer = setTimeout(() => (t.style.display = "none"), 2000);
   };
+
+  function variantPillClass(v) {
+    if (v === "light") return "v-light";
+    if (v === "dark") return "v-dark";
+    if (String(v).includes("ax")) return "v-ax";
+    return "";
+  }
+
+  function openComments() {
+    return feedback.comments.filter((c) => c.status !== "resolved");
+  }
 
   function persist(touch = true) {
     feedback.run_id = manifest.run_id;
     if (touch) feedback.updated_at = Date.now();
     try { localStorage.setItem(storageKey, JSON.stringify(feedback)); } catch {}
     feedbackEl.textContent = JSON.stringify(feedback);
-    const openCount = feedback.comments.filter((c) => c.status !== "resolved").length;
-    el("comment-count-badge").textContent = `${openCount} open comment${openCount === 1 ? "" : "s"}`;
+    const openCount = openComments().length;
+    const badge = el("comment-count-badge");
+    badge.textContent = `${openCount} open comment${openCount === 1 ? "" : "s"}`;
+    badge.classList.toggle("has-open", openCount > 0);
   }
 
   function nextId() {
@@ -113,84 +157,296 @@
     return "c" + ((nums.length ? Math.max(...nums) : 0) + 1);
   }
 
+  function filteredShots() {
+    const commentedIds = new Set(openComments().map((c) => c.shot_id));
+    return manifest.shots.filter((s) => {
+      if (filters.screen !== "all" && s.name !== filters.screen) return false;
+      if (filters.variant !== "all" && s.variant !== filters.variant) return false;
+      if (filters.device !== "all" && s.device !== filters.device) return false;
+      if (filters.commentedOnly && !commentedIds.has(s.id)) return false;
+      if (filters.changedOnly && !(typeof s.diff_pct === "number" && s.diff_pct > 0.05)) return false;
+      return true;
+    });
+  }
+
+  function isFiltered() {
+    return filters.screen !== "all" || filters.variant !== "all" || filters.device !== "all"
+      || filters.commentedOnly || filters.changedOnly;
+  }
+
   function renderFilters() {
     const box = el("filters");
     box.innerHTML = "";
-    const names = [...new Set(manifest.shots.map((s) => s.name))];
+    const screens = [...new Set(manifest.shots.map((s) => s.name))];
     const variants = [...new Set(manifest.shots.map((s) => s.variant))];
     const devices = [...new Set(manifest.shots.map((s) => s.device))];
-    const chips = [
-      { key: "all", label: `All (${manifest.shots.length})` },
-      ...names.map((n) => ({ key: "name:" + n, label: n })),
-      ...variants.map((v) => ({ key: "var:" + v, label: v })),
-      ...devices.map((d) => ({ key: "dev:" + d, label: d })),
-    ];
-    for (const c of chips) {
-      const b = document.createElement("button");
-      b.className = "chip" + (activeFilter === c.key ? " active" : "");
-      b.textContent = c.label;
-      b.onclick = () => { activeFilter = c.key; renderFilters(); renderGrid(); };
-      box.appendChild(b);
+    const openCount = openComments().length;
+    const diffCount = manifest.shots.filter((s) => typeof s.diff_pct === "number" && s.diff_pct > 0.05).length;
+
+    const addGroup = (label, items, key) => {
+      if (items.length <= 1) return;
+      const g = document.createElement("div");
+      g.className = "filter-group";
+      const lbl = document.createElement("span");
+      lbl.className = "filter-label";
+      lbl.textContent = label;
+      g.appendChild(lbl);
+      for (const val of ["all", ...items]) {
+        const b = document.createElement("button");
+        b.type = "button";
+        b.className = "chip" + (filters[key] === val ? " active" : "");
+        b.textContent = val === "all" ? "All" : val;
+        b.onclick = () => { filters[key] = val; renderFilters(); renderGallery(); };
+        g.appendChild(b);
+      }
+      if (box.childNodes.length > 0) {
+        const sep = document.createElement("div");
+        sep.className = "filter-sep";
+        box.appendChild(sep);
+      }
+      box.appendChild(g);
+    };
+
+    addGroup("Screen", screens, "screen");
+    addGroup("Variant", variants, "variant");
+    addGroup("Device", devices, "device");
+
+    if (openCount > 0 || diffCount > 0) {
+      if (box.childNodes.length > 0) {
+        const sep = document.createElement("div");
+        sep.className = "filter-sep";
+        box.appendChild(sep);
+      }
+      const g = document.createElement("div");
+      g.className = "filter-group";
+      if (openCount > 0) {
+        const b = document.createElement("button");
+        b.type = "button";
+        b.className = "chip" + (filters.commentedOnly ? " active" : "");
+        b.textContent = `💬 Commented (${openCount})`;
+        b.onclick = () => { filters.commentedOnly = !filters.commentedOnly; renderFilters(); renderGallery(); };
+        g.appendChild(b);
+      }
+      if (diffCount > 0) {
+        const b = document.createElement("button");
+        b.type = "button";
+        b.className = "chip" + (filters.changedOnly ? " active" : "");
+        b.textContent = `Δ Changed (${diffCount})`;
+        b.onclick = () => { filters.changedOnly = !filters.changedOnly; renderFilters(); renderGallery(); };
+        g.appendChild(b);
+      }
+      box.appendChild(g);
     }
+
+    const meta = document.createElement("div");
+    meta.className = "filter-meta";
+    const shown = filteredShots().length;
+    meta.innerHTML = `<span>Showing ${shown} of ${manifest.shots.length}</span>`;
+    if (isFiltered()) {
+      const reset = document.createElement("button");
+      reset.type = "button";
+      reset.className = "ghost";
+      reset.textContent = "Reset";
+      reset.onclick = () => {
+        filters.screen = "all"; filters.variant = "all"; filters.device = "all";
+        filters.commentedOnly = false; filters.changedOnly = false;
+        renderFilters(); renderGallery();
+      };
+      meta.appendChild(reset);
+    }
+    box.appendChild(meta);
   }
 
-  function filteredShots() {
-    if (activeFilter === "all") return manifest.shots;
-    if (activeFilter.startsWith("name:")) return manifest.shots.filter((s) => s.name === activeFilter.slice(5));
-    if (activeFilter.startsWith("var:")) return manifest.shots.filter((s) => s.variant === activeFilter.slice(4));
-    if (activeFilter.startsWith("dev:")) return manifest.shots.filter((s) => s.device === activeFilter.slice(4));
-    return manifest.shots;
+  function renderPinOverlayHtml(shotComments) {
+    return shotComments
+      .map((c) => {
+        const num = esc(String(c.id).replace(/^c/, ""));
+        const res = c.status === "resolved" ? "resolved" : "";
+        if (c.rect) {
+          const r = c.rect;
+          return `<div class="rect-box tag-${esc(c.tag)} ${res}" style="left:${(r.x * 100).toFixed(2)}%;top:${(r.y * 100).toFixed(2)}%;width:${(r.w * 100).toFixed(2)}%;height:${(r.h * 100).toFixed(2)}%"><div class="rect-badge">${num}</div></div>`;
+        }
+        if (c.x !== null && c.y !== null && c.x !== undefined && c.y !== undefined) {
+          return `<div class="pin tag-${esc(c.tag)} ${res}" style="left:${(c.x * 100).toFixed(2)}%;top:${(c.y * 100).toFixed(2)}%">${num}</div>`;
+        }
+        return "";
+      })
+      .join("");
   }
 
-  function renderGrid() {
-    const grid = el("grid");
-    grid.innerHTML = "";
-    for (const shot of filteredShots()) {
-      const card = document.createElement("article");
-      card.className = "card";
-      const shotComments = feedback.comments.filter((c) => c.shot_id === shot.id);
-      const pinsHtml = shotComments
-        .map((c) => {
-          const num = String(c.id).replace(/^c/, "");
-          const res = c.status === "resolved" ? "resolved" : "";
-          if (c.rect) {
-            const r = c.rect;
-            return `<div class="rect-box tag-${c.tag} ${res}" style="left:${(r.x * 100).toFixed(2)}%;top:${(r.y * 100).toFixed(2)}%;width:${(r.w * 100).toFixed(2)}%;height:${(r.h * 100).toFixed(2)}%"><div class="rect-badge">${num}</div></div>`;
-          }
-          if (c.x !== null && c.y !== null && c.x !== undefined && c.y !== undefined) {
-            return `<div class="pin tag-${c.tag} ${res}" style="left:${(c.x * 100).toFixed(2)}%;top:${(c.y * 100).toFixed(2)}%">${num}</div>`;
-          }
-          return "";
-        })
-        .join("");
-      const diffBadge = typeof shot.diff_pct === "number" && shot.diff_pct > 0
-        ? `<span class="diff-pill">${shot.diff_pct}% diff</span>` : "";
-      card.innerHTML = `
-        <div class="card-head">
-          <div>
-            <div class="card-title">${shot.name} · ${shot.variant}</div>
-            <div class="card-meta">${shot.device} · ${shot.width}×${shot.height}</div>
-          </div>
-          ${diffBadge}
+  function makeCard(shot) {
+    const card = document.createElement("article");
+    card.className = "card";
+    const shotComments = feedback.comments.filter((c) => c.shot_id === shot.id);
+    const openShotCount = shotComments.filter((c) => c.status !== "resolved").length;
+    const diffBadge = typeof shot.diff_pct === "number" && shot.diff_pct > 0
+      ? `<span class="diff-pill">${shot.diff_pct}% diff</span>` : "";
+    const blankBadge = shot.blank ? `<span class="warn-pill">blank?</span>` : "";
+    const noteText = openShotCount > 0
+      ? `<span class="note-pill">${openShotCount} open</span>`
+      : `${shotComments.length} note${shotComments.length === 1 ? "" : "s"}`;
+
+    card.innerHTML = `
+      <div class="card-head">
+        <div style="min-width:0">
+          <div class="card-title">${esc(shot.device)}</div>
+          <div class="card-meta">${shot.width}×${shot.height}</div>
         </div>
-        <div class="img-wrap"><img loading="lazy" src="${shot.image}" alt="${shot.id}" />${pinsHtml}</div>
-        <div class="card-foot">
-          <span>${shotComments.length} note${shotComments.length === 1 ? "" : "s"}</span>
-          <span>${Math.round((shot.bytes || 0) / 1024)} KB</span>
-        </div>`;
-      card.querySelector(".img-wrap").onclick = () => openModal(shot);
-      grid.appendChild(card);
+        <div class="pill-row">
+          ${blankBadge}
+          ${diffBadge}
+          <span class="var-pill ${variantPillClass(shot.variant)}">${esc(shot.variant)}</span>
+        </div>
+      </div>
+      <div class="img-wrap"><img loading="lazy" src="${esc(shot.image)}" alt="${esc(shot.id)}" />${renderPinOverlayHtml(shotComments)}</div>
+      <div class="card-foot">
+        <span>${noteText}</span>
+        <span>${Math.round((shot.bytes || 0) / 1024)} KB</span>
+      </div>`;
+    card.querySelector(".img-wrap").onclick = () => openModal(shot);
+    return card;
+  }
+
+  function renderGallery() {
+    const gallery = el("gallery");
+    gallery.innerHTML = "";
+    const shots = filteredShots();
+    if (!shots.length) {
+      gallery.innerHTML = '<div class="empty-state">No screenshots match the current filters.</div>';
+      return;
     }
+
+    const screenOrder = [];
+    const byScreen = new Map();
+    for (const s of shots) {
+      if (!byScreen.has(s.name)) {
+        screenOrder.push(s.name);
+        byScreen.set(s.name, []);
+      }
+      byScreen.get(s.name).push(s);
+    }
+
+    for (const screenName of screenOrder) {
+      const group = byScreen.get(screenName);
+      const sec = document.createElement("section");
+      const openInSec = feedback.comments.filter(
+        (c) => c.status !== "resolved" && group.some((s) => s.id === c.shot_id)
+      ).length;
+      const argsList = Array.isArray(group[0].args) && group[0].args.length
+        ? `<span class="args-pill">${esc(group[0].args.join(" "))}</span>` : "";
+      const openBadge = openInSec > 0
+        ? `<span class="badge has-open">${openInSec} open</span>` : "";
+
+      sec.innerHTML = `
+        <div class="section-head">
+          <div class="section-title-wrap">
+            <h2 class="section-title">${esc(screenName)}</h2>
+            ${argsList}
+          </div>
+          <div class="title-wrap">
+            ${openBadge}
+            <span class="badge">${group.length} shot${group.length === 1 ? "" : "s"}</span>
+          </div>
+        </div>
+        <div class="grid"></div>`;
+      const grid = sec.querySelector(".grid");
+      for (const shot of group) grid.appendChild(makeCard(shot));
+      gallery.appendChild(sec);
+    }
+  }
+
+  function syncUrlShot(shotId) {
+    try {
+      const url = new URL(window.location.href);
+      if (shotId) url.searchParams.set("shot", shotId);
+      else url.searchParams.delete("shot");
+      window.history.replaceState(null, "", url.toString());
+    } catch {}
+  }
+
+  function renderModalSwitchers() {
+    if (!activeShot) return;
+    const sameScreen = manifest.shots.filter((s) => s.name === activeShot.name);
+    const devices = [...new Set(sameScreen.map((s) => s.device))];
+    const variants = [...new Set(sameScreen.filter((s) => s.device === activeShot.device).map((s) => s.variant))];
+
+    const devBox = el("modal-device-switch");
+    devBox.innerHTML = "";
+    if (devices.length > 1) {
+      devBox.style.display = "inline-flex";
+      for (const dev of devices) {
+        const b = document.createElement("button");
+        b.type = "button";
+        b.className = "seg-btn" + (dev === activeShot.device ? " active" : "");
+        b.textContent = dev.replace(/^iPhone\s+/i, "");
+        b.onclick = () => {
+          const target = sameScreen.find((s) => s.device === dev && s.variant === activeShot.variant)
+            || sameScreen.find((s) => s.device === dev);
+          if (target) openModal(target);
+        };
+        devBox.appendChild(b);
+      }
+    } else {
+      devBox.style.display = "none";
+    }
+
+    const varBox = el("modal-variant-switch");
+    varBox.innerHTML = "";
+    if (variants.length > 1) {
+      varBox.style.display = "inline-flex";
+      variants.forEach((v, idx) => {
+        const b = document.createElement("button");
+        b.type = "button";
+        b.className = "seg-btn" + (v === activeShot.variant ? " active" : "");
+        b.textContent = v;
+        b.title = `Press ${idx + 1} to switch`;
+        b.onclick = () => {
+          const target = sameScreen.find((s) => s.device === activeShot.device && s.variant === v);
+          if (target) openModal(target);
+        };
+        varBox.appendChild(b);
+      });
+    } else {
+      varBox.style.display = "none";
+    }
+
+    const list = filteredShots();
+    const pos = list.findIndex((s) => s.id === activeShot.id);
+    el("nav-counter").textContent = pos >= 0 ? `${pos + 1} / ${list.length}` : "";
+    el("btn-prev").disabled = pos <= 0;
+    el("btn-next").disabled = pos < 0 || pos >= list.length - 1;
   }
 
   function updateModalView() {
     if (!activeShot) return;
+    const canvasBox = el("canvas-box");
+    const sbsBox = el("sbs-box");
     const overlay = el("compare-overlay");
     const line = el("compare-line");
     const slider = el("compare-slider");
+    const tagL = el("compare-tag-left");
+    const tagR = el("compare-tag-right");
+
+    for (const b of document.querySelectorAll("#modal-compare-switch .seg-btn")) {
+      b.classList.toggle("active", b.dataset.mode === viewMode);
+    }
+
+    if (viewMode === "sbs" && activeShot.baseline_image) {
+      canvasBox.style.display = "none";
+      sbsBox.classList.add("active");
+      el("sbs-before").src = activeShot.baseline_image;
+      el("sbs-after").src = activeShot.image;
+      slider.style.display = "none";
+      return;
+    }
+
+    canvasBox.style.display = "inline-block";
+    sbsBox.classList.remove("active");
+
     if (viewMode === "diff" && activeShot.diff_image) {
       el("modal-img").src = activeShot.diff_image;
       overlay.style.display = "none"; line.style.display = "none"; slider.style.display = "none";
+      tagL.style.display = "none"; tagR.style.display = "none";
     } else if (viewMode === "compare" && activeShot.baseline_image) {
       el("modal-img").src = activeShot.image;
       el("compare-img").src = activeShot.baseline_image;
@@ -200,9 +456,12 @@
       line.style.display = "block";
       line.style.left = pct + "%";
       slider.style.display = "inline-block";
+      tagL.style.display = "block";
+      tagR.style.display = "block";
     } else {
       el("modal-img").src = activeShot.image;
       overlay.style.display = "none"; line.style.display = "none"; slider.style.display = "none";
+      tagL.style.display = "none"; tagR.style.display = "none";
     }
     renderModalPins();
   }
@@ -215,19 +474,20 @@
     for (const c of list) {
       const num = String(c.id).replace(/^c/, "");
       const res = c.status === "resolved" ? "resolved" : "";
+      const hi = c.id === highlightedCommentId ? "highlighted" : "";
       if (c.rect) {
         const r = c.rect;
         const d = document.createElement("div");
-        d.className = `rect-box tag-${c.tag} ${res}`;
+        d.className = `rect-box tag-${c.tag} ${res} ${hi}`;
         d.style.left = (r.x * 100).toFixed(2) + "%";
         d.style.top = (r.y * 100).toFixed(2) + "%";
         d.style.width = (r.w * 100).toFixed(2) + "%";
         d.style.height = (r.h * 100).toFixed(2) + "%";
-        d.innerHTML = `<div class="rect-badge">${num}</div>`;
+        d.innerHTML = `<div class="rect-badge">${esc(num)}</div>`;
         box.appendChild(d);
       } else if (c.x !== null && c.y !== null && c.x !== undefined && c.y !== undefined) {
         const p = document.createElement("div");
-        p.className = `pin tag-${c.tag} ${res}`;
+        p.className = `pin tag-${c.tag} ${res} ${hi}`;
         p.style.left = (c.x * 100).toFixed(2) + "%";
         p.style.top = (c.y * 100).toFixed(2) + "%";
         p.textContent = num;
@@ -266,37 +526,64 @@
     const list = el("comment-list");
     list.innerHTML = "";
     if (!activeShot) return;
-    const items = feedback.comments.filter((c) => c.shot_id === activeShot.id);
+
+    const items = sidebarScope === "all"
+      ? openComments()
+      : feedback.comments.filter((c) => c.shot_id === activeShot.id);
+
+    for (const b of document.querySelectorAll("#sidebar-scope .seg-btn")) {
+      b.classList.toggle("active", b.dataset.scope === sidebarScope);
+    }
+
     if (!items.length) {
-      list.innerHTML = '<div style="font-size:12px;color:var(--muted)">No comments yet on this shot.</div>';
+      list.innerHTML = `<div style="font-size:12px;color:var(--muted)">${
+        sidebarScope === "all" ? "No open comments across this run." : "No comments yet on this shot."
+      }</div>`;
       return;
     }
+
     for (const c of items) {
       const div = document.createElement("div");
-      div.className = "comment-item";
+      const isOtherShot = c.shot_id !== activeShot.id;
+      div.className = "comment-item" + (c.status === "resolved" ? " resolved" : "") + (isOtherShot ? " jumpable" : "");
       const emoji = TAG_EMOJI[c.tag] || "🐛";
       const loc = c.rect
         ? `area ${(c.rect.w * 100).toFixed(0)}%×${(c.rect.h * 100).toFixed(0)}%`
         : (c.x !== null && c.y !== null && c.x !== undefined && c.y !== undefined)
           ? `(${c.x.toFixed(2)}, ${c.y.toFixed(2)})`
           : "shot";
+      const shotTag = sidebarScope === "all"
+        ? `<div class="comment-shot-tag">${esc(c.shot_id)}</div>` : "";
       div.innerHTML = `
+        ${shotTag}
         <div class="comment-head">
-          <span><strong>#${c.id}</strong> ${emoji} · ${loc}</span>
-          <span>
-            <button data-act="toggle">${c.status === "resolved" ? "Reopen" : "Resolve"}</button>
-            <button data-act="del">×</button>
+          <span><strong>#${esc(c.id)}</strong> ${emoji} · ${loc}</span>
+          <span class="comment-actions">
+            <button type="button" data-act="toggle">${c.status === "resolved" ? "Reopen" : "Resolve"}</button>
+            <button type="button" data-act="del">×</button>
           </span>
         </div>
-        <div></div>`;
-      div.querySelector("div:last-child").textContent = c.note;
+        <div class="comment-body"></div>`;
+      div.querySelector(".comment-body").textContent = c.note;
+
+      if (!isOtherShot) {
+        div.onmouseenter = () => { highlightedCommentId = c.id; renderModalPins(); };
+        div.onmouseleave = () => { if (highlightedCommentId === c.id) { highlightedCommentId = null; renderModalPins(); } };
+      } else {
+        div.onclick = (e) => {
+          if (e.target.closest("button")) return;
+          const target = manifest.shots.find((s) => s.id === c.shot_id);
+          if (target) openModal(target);
+        };
+      }
+
       div.querySelector('[data-act="toggle"]').onclick = () => {
         c.status = c.status === "resolved" ? "open" : "resolved";
-        persist(); renderComments(); renderModalPins(); renderGrid();
+        persist(); renderComments(); renderModalPins(); renderFilters(); renderGallery();
       };
       div.querySelector('[data-act="del"]').onclick = () => {
         feedback.comments = feedback.comments.filter((x) => x.id !== c.id);
-        persist(); renderComments(); renderModalPins(); renderGrid();
+        persist(); renderComments(); renderModalPins(); renderFilters(); renderGallery();
       };
       list.appendChild(div);
     }
@@ -304,12 +591,22 @@
 
   function openModal(shot) {
     activeShot = shot;
+    highlightedCommentId = null;
     clearPendingSelection();
-    viewMode = "current";
+    if (viewMode !== "current" && !shot.baseline_image && !shot.diff_image) viewMode = "current";
+    if (viewMode === "diff" && !shot.diff_image) viewMode = "current";
+    if ((viewMode === "compare" || viewMode === "sbs") && !shot.baseline_image) viewMode = "current";
+
     el("modal-title").textContent = `${shot.name} · ${shot.device} · ${shot.variant}`;
+    const hasCompare = Boolean(shot.baseline_image || shot.diff_image);
+    el("modal-compare-switch").style.display = hasCompare ? "inline-flex" : "none";
     el("btn-view-compare").style.display = shot.baseline_image ? "inline-block" : "none";
+    el("btn-view-sbs").style.display = shot.baseline_image ? "inline-block" : "none";
     el("btn-view-diff").style.display = shot.diff_image ? "inline-block" : "none";
+
     el("modal").classList.add("open");
+    syncUrlShot(shot.id);
+    renderModalSwitchers();
     updateModalView();
     renderComments();
   }
@@ -317,15 +614,38 @@
   function closeModal() {
     el("modal").classList.remove("open");
     activeShot = null;
+    highlightedCommentId = null;
     clearPendingSelection();
+    syncUrlShot(null);
+  }
+
+  function stepShot(delta) {
+    if (!activeShot) return;
+    const list = filteredShots();
+    const pos = list.findIndex((s) => s.id === activeShot.id);
+    const next = list[pos + delta];
+    if (next) openModal(next);
   }
 
   el("btn-close").onclick = closeModal;
-  el("btn-view-current").onclick = () => { viewMode = "current"; updateModalView(); };
-  el("btn-view-compare").onclick = () => { viewMode = "compare"; updateModalView(); };
-  el("btn-view-diff").onclick = () => { viewMode = "diff"; updateModalView(); };
+  el("btn-prev").onclick = () => stepShot(-1);
+  el("btn-next").onclick = () => stepShot(1);
   el("compare-slider").oninput = updateModalView;
 
+  el("comment-count-badge").onclick = () => {
+    const open = openComments();
+    if (!open.length) { toast("No open comments yet"); return; }
+    sidebarScope = "all";
+    const firstShot = manifest.shots.find((s) => s.id === open[0].shot_id) || manifest.shots[0];
+    if (firstShot) openModal(firstShot);
+  };
+
+  for (const btn of document.querySelectorAll("#modal-compare-switch .seg-btn")) {
+    btn.onclick = () => { viewMode = btn.dataset.mode; updateModalView(); };
+  }
+  for (const btn of document.querySelectorAll("#sidebar-scope .seg-btn")) {
+    btn.onclick = () => { sidebarScope = btn.dataset.scope; renderComments(); };
+  }
   for (const btn of document.querySelectorAll("#tag-row .tag-btn")) {
     btn.onclick = () => {
       activeTag = btn.dataset.tag;
@@ -349,7 +669,7 @@
 
   const canvasBox = el("canvas-box");
   canvasBox.onpointerdown = (e) => {
-    if (e.button !== 0) return;
+    if (e.button !== 0 || viewMode === "sbs") return;
     const pt = normPoint(e);
     if (!pt) return;
     e.preventDefault();
@@ -397,7 +717,7 @@
     el("comment-note").focus();
   };
 
-  el("btn-add-comment").onclick = () => {
+  function submitComment() {
     if (!activeShot) return;
     const note = el("comment-note").value.trim();
     if (!note) return;
@@ -413,14 +733,53 @@
     });
     el("comment-note").value = "";
     clearPendingSelection();
-    persist(); renderComments(); renderModalPins(); renderGrid();
-  };
+    persist(); renderComments(); renderModalPins(); renderFilters(); renderGallery();
+  }
+
+  el("btn-add-comment").onclick = submitComment;
+  el("comment-note").addEventListener("keydown", (e) => {
+    if ((e.metaKey || e.ctrlKey) && e.key === "Enter") {
+      e.preventDefault();
+      submitComment();
+    }
+  });
 
   el("btn-copy").onclick = async () => {
-    persist();
+    persist(false);
     try {
       await navigator.clipboard.writeText(JSON.stringify(feedback, null, 2));
       toast("Feedback JSON copied");
+    } catch {
+      toast("Copy failed — use Save HTML");
+    }
+  };
+
+  el("btn-copy-prompt").onclick = async () => {
+    persist(false);
+    const open = openComments();
+    if (!open.length) {
+      toast("Add at least one open comment first");
+      return;
+    }
+    const cleanUrl = window.location.protocol.startsWith("http")
+      ? `${window.location.origin}${window.location.pathname}`
+      : manifest.run_id;
+    const payload = { run_id: manifest.run_id, comments: open };
+    const lines = [
+      `Address the following mproof visual review feedback for \`${cleanUrl}\`:`,
+      "",
+      ...open.map((c) => `- **${c.id}** ${TAG_EMOJI[c.tag] || "🐛"} \`${c.shot_id}\`: ${c.note}`),
+      "",
+      "To inspect exact pin/area crops without reading HTML, pipe this feedback JSON into `mproof extract`:",
+      "```bash",
+      `mproof extract ${cleanUrl} --feedback-json - --crop <<'EOF'`,
+      JSON.stringify(payload),
+      "EOF",
+      "```",
+    ];
+    try {
+      await navigator.clipboard.writeText(lines.join("\n"));
+      toast(`Copied agent prompt (${open.length} open comment${open.length === 1 ? "" : "s"})`);
     } catch {
       toast("Copy failed — use Save HTML");
     }
@@ -461,23 +820,32 @@
   }
 
   el("btn-save").onclick = () => {
-    persist();
+    persist(false);
     const html = buildCleanHtml();
     const blob = new Blob([html], { type: "text/html;charset=utf-8" });
     const a = document.createElement("a");
     a.href = URL.createObjectURL(blob);
-    a.download = "index.html";
+    a.download = `${manifest.run_id}-feedback.html`;
     a.click();
     setTimeout(() => URL.revokeObjectURL(a.href), 1000);
-    toast("Saved index.html with embedded feedback");
+    toast(`Saved ${manifest.run_id}-feedback.html`);
   };
 
   document.addEventListener("keydown", (e) => {
-    if (e.key !== "Escape" || !activeShot) return;
-    if (pendingPin || pendingRect) {
-      clearPendingSelection();
-    } else {
-      closeModal();
+    if (!activeShot) return;
+    const inField = e.target && (e.target.tagName === "TEXTAREA" || e.target.tagName === "INPUT");
+    if (e.key === "Escape") {
+      if (pendingPin || pendingRect) clearPendingSelection();
+      else closeModal();
+      return;
+    }
+    if (inField) return;
+    if (e.key === "ArrowLeft") { e.preventDefault(); stepShot(-1); }
+    else if (e.key === "ArrowRight") { e.preventDefault(); stepShot(1); }
+    else if (e.key >= "1" && e.key <= "9") {
+      const buttons = document.querySelectorAll("#modal-variant-switch .seg-btn");
+      const target = buttons[Number(e.key) - 1];
+      if (target) target.click();
     }
   });
 
@@ -485,7 +853,7 @@
   el("scale-badge").textContent = `scale: ${manifest.scale}`;
   persist(false);
   renderFilters();
-  renderGrid();
+  renderGallery();
   const initialShot = new URLSearchParams(window.location.search).get("shot");
   if (initialShot) {
     const match = manifest.shots.find((s) => s.id === initialShot);

@@ -3,6 +3,7 @@ from pathlib import Path
 from PIL import Image
 
 from mproof.imaging import (
+    _sheet_placements,
     build_contact_sheet,
     compute_diff,
     convert_shot,
@@ -40,14 +41,47 @@ def test_build_contact_sheet_single_and_multi(tmp_path: Path) -> None:
     img_dir = tmp_path / "images"
     img_dir.mkdir()
     _make_png(img_dir / "a.png", (20, 40, 80))
-    shots = [{"id": "a", "name": "home", "device": "Sim", "variant": "light", "image": "images/a.png"}]
+    shots = [{"id": "a", "name": "home", "device": "Sim A", "variant": "light", "image": "images/a.png"}]
     assert build_contact_sheet(shots, tmp_path) == "images/a.png"
 
-    _make_png(img_dir / "b.png", (80, 40, 20))
-    shots.append({"id": "b", "name": "home", "device": "Sim", "variant": "dark", "image": "images/b.png"})
-    sheet_rel = build_contact_sheet(shots, tmp_path, cell_width=180)
+    # 2 screens x 2 devices x 2 variants -> aligned 4-column grid (1 screen per row)
+    shots = []
+    for dev in ("Sim A", "Sim B"):
+        for scr in ("home", "settings"):
+            for var in ("light", "dark"):
+                fn = f"{scr}-{dev.lower().replace(' ', '')}-{var}.png"
+                _make_png(img_dir / fn, (80, 40, 20), size=(120, 240))
+                shots.append({
+                    "id": fn[:-4],
+                    "name": scr,
+                    "device": dev,
+                    "variant": var,
+                    "image": f"images/{fn}",
+                })
+    sheet_rel = build_contact_sheet(shots, tmp_path, cell_width=150)
     assert sheet_rel == "images/sheet.jpg"
-    assert (tmp_path / sheet_rel).is_file()
+    sheet_path = tmp_path / sheet_rel
+    assert sheet_path.is_file()
+    with Image.open(sheet_path) as im:
+        # 4 cols * 150 + 5 * 16 = 680 wide; 2 rows * (44 + 300) + 3 * 16 = 736 tall
+        assert im.size == (680, 736)
+
+    # Sparse appended row for Sim B light must align to column 2 (under Sim B light), not column 0
+    _make_png(img_dir / "snap.png", (40, 90, 40), size=(120, 240))
+    shots.append({
+        "id": "snap-simb-light",
+        "name": "current-snap",
+        "device": "Sim B",
+        "variant": "light",
+        "image": "images/snap.png",
+        "diff_pct": 1.2,
+    })
+    placements, rows, cols = _sheet_placements(shots)
+    assert (rows, cols) == (3, 4)
+    snap_pos = next((r, c) for r, c, s in placements if s["id"] == "snap-simb-light")
+    assert snap_pos == (2, 2)
+    # Also ensure diff_pct tile renders cleanly without error
+    assert build_contact_sheet(shots, tmp_path, cell_width=150) == "images/sheet.jpg"
 
 
 def test_compute_diff_masks_status_bar_and_detects_change(tmp_path: Path) -> None:

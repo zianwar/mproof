@@ -4,7 +4,7 @@
 `mproof` is a zero-config iOS visual-proof CLI (`Python >= 3.11`, managed with `uv`, single runtime dependency `pillow`). It captures iOS Simulator screenshots on a thoroughness scale (`quick` / `standard` / `full` / `auto`), outputs a thin HTML review bundle (or offline inline fallback) backed by a hosted static UI, extracts structured sections for low-token agent inspection, and optionally publishes to Cloudflare R2 via Cloudflare's `cf` CLI.
 
 ## Project Layout
-- `src/mproof/cli.py` — stdlib `argparse` CLI (`capture`/`run`, `extract`, `publish`, `publish-ui`); compact JSON stdout only.
+- `src/mproof/cli.py` — stdlib `argparse` CLI (`capture`/`run`, `extract`, `publish`, `publish-ui`, `config`); compact JSON stdout only.
 - `src/mproof/simctl.py` — dynamic iOS Simulator UDID resolution, `9:41` status bar override, single-launch live variant switching, blank-screen/frame-settle checks, guaranteed state reset.
 - `src/mproof/imaging.py` — Pillow JPEG/PNG conversion, labeled contact-sheet stitching, status-bar-masked pixel diffing, pin & drag-rectangle cropping.
 - `src/mproof/autoscale.py` — zero-config `git diff` + Swift type fan-out auto-tiering.
@@ -16,7 +16,7 @@
 - `tests/` — `pytest` unit test suite (`uv sync --extra dev`).
 
 ## Invariants
-- **Zero config & zero hardcoded simulators:** Never introduce per-repo YAML config or hardcode simulator model names, bundle IDs, or app-specific routes.
+- **Zero repo config & zero hardcoded simulators:** Never introduce per-repo YAML config or hardcode simulator model names, bundle IDs, or app-specific routes. (User-global machine defaults in `~/.config/mproof/config.json` are allowed as a fallback when `MPROOF_*` env vars are unset in non-interactive shells.)
 - **Minimal dependencies:** Keep runtime dependencies limited to `pillow` (use Python stdlib for CLI parsing, HTML extraction, HTTP downloads, and concurrency).
 - **Low-token agent contract:**
   - All CLI commands print compact JSON to stdout (errors as `{"error": "..."}` with non-zero exit).

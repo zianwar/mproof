@@ -215,34 +215,37 @@ def _capture_for_device(
     captured: list[dict[str, Any]] = []
     mutated_appearance = False
     mutated_content_size = False
+    cur_appearance: str | None = None
+    cur_content_size: str | None = None
     try:
         for shot_name, shot_args in shots:
             if not current_only:
                 if not bundle_id:
                     raise RuntimeError("Bundle ID is required unless --current is set.")
                 _run(["xcrun", "simctl", "terminate", device.udid, bundle_id], check=False)
-                _run(["xcrun", "simctl", "ui", device.udid, "appearance", "light"], check=False)
-                _run(["xcrun", "simctl", "ui", device.udid, "content_size", "large"], check=False)
-                mutated_appearance = True
-                mutated_content_size = True
+                if cur_appearance != "light":
+                    _run(["xcrun", "simctl", "ui", device.udid, "appearance", "light"], check=False)
+                    cur_appearance = "light"
+                    mutated_appearance = True
+                if cur_content_size != "large":
+                    _run(["xcrun", "simctl", "ui", device.udid, "content_size", "large"], check=False)
+                    cur_content_size = "large"
+                    mutated_content_size = True
                 _run(["xcrun", "simctl", "launch", device.udid, bundle_id, *shot_args])
                 if wait_launch > 0:
                     time.sleep(wait_launch)
 
-            prev_appearance: str | None = None if current_only else "light"
-            prev_content_size: str | None = None if current_only else "large"
-
             for v_idx, variant in enumerate(variants):
                 appearance, content_size = VARIANT_SETTINGS[variant]
                 changed = False
-                if appearance != prev_appearance:
+                if appearance != cur_appearance:
                     _run(["xcrun", "simctl", "ui", device.udid, "appearance", appearance])
-                    prev_appearance = appearance
+                    cur_appearance = appearance
                     mutated_appearance = True
                     changed = True
-                if content_size != prev_content_size:
+                if content_size != cur_content_size:
                     _run(["xcrun", "simctl", "ui", device.udid, "content_size", content_size])
-                    prev_content_size = content_size
+                    cur_content_size = content_size
                     mutated_content_size = True
                     changed = True
                 if changed and wait_ui > 0:
@@ -274,21 +277,23 @@ def _capture_for_device(
                     finally:
                         if prev_tmp.exists():
                             prev_tmp.unlink()
+                blank = is_likely_blank(tmp_png)
                 width, height, size_bytes = convert_shot(tmp_png, out_path, lossless=lossless)
-                captured.append(
-                    {
-                        "id": shot_id,
-                        "name": shot_name,
-                        "device": device.name,
-                        "device_udid": device.udid,
-                        "variant": variant,
-                        "args": shot_args,
-                        "image": f"images/{out_path.name}",
-                        "width": width,
-                        "height": height,
-                        "bytes": size_bytes,
-                    }
-                )
+                shot_entry: dict[str, Any] = {
+                    "id": shot_id,
+                    "name": shot_name,
+                    "device": device.name,
+                    "device_udid": device.udid,
+                    "variant": variant,
+                    "args": shot_args,
+                    "image": f"images/{out_path.name}",
+                    "width": width,
+                    "height": height,
+                    "bytes": size_bytes,
+                }
+                if blank:
+                    shot_entry["blank"] = True
+                captured.append(shot_entry)
     finally:
         if mutated_appearance:
             _run(["xcrun", "simctl", "ui", device.udid, "appearance", "light"], check=False)

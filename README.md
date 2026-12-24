@@ -2,216 +2,170 @@
 
 **Zero-config iOS visual-proof CLI** for humans and coding agents.
 
-`mproof` captures iOS Simulator screenshots on a thoroughness scale (`quick` → `standard` → `full` / `auto`), outputs a **thin HTML review bundle** (~1 KB stub backed by a hosted static UI, or an offline inline single-file fallback) with separate compressed images, lets you drop pins or drag-rectangle comments directly on screenshots, and gives agents a **low-token extraction interface** so they never read raw HTML into context.
+Capture iOS Simulator screenshots on a thoroughness scale (`quick` → `standard` → `full` / `auto`), review them in a fast interactive gallery, draw pins or red rectangles on anything that needs work, and hand structured, cropped feedback back to your coding agent in one click—without burning context tokens.
 
-![mproof interactive HTML review gallery](docs/images/gallery-grid.png)
+![mproof walkthrough demo](docs/images/demo.gif)
 
----
-
-## Why `mproof`?
-
-- **Zero YAML config & zero hardcoded simulators.** Works in any iOS project out of the box—auto-detects your app's bundle ID from `*.xcodeproj` and dynamically resolves booted/available iPhones to exact UDIDs.
-- **Fast & cheap by default.** A small copy or spacing tweak takes ~1.5s on 1 booted simulator. Escalate to Light/Dark/AX-XL (`--scale standard`) or all booted devices (`--scale full`) only when the change warrants it—or let `--scale auto` decide from `git diff` + Swift type fan-out.
-- **Single-launch variant switching.** Captures `light`, `dark`, and Dynamic Type (`ax-xl`, etc.) on one app launch without restarting the simulator or app, and always restores simulator appearance/text size/status bar afterward.
-- **Deterministic captures.** Overrides the status bar to `9:41` (100% battery, full bars) and waits for blank launch screens and zoom transitions to settle before snapping.
-- **Built for the human ↔ agent review loop.** Drop numbered pins on screenshots in the browser, save the updated `index.html`, and let your agent pull **only** open comments + cropped patches around each pin.
-- **Optional Cloudflare R2 sharing.** Publish any run folder in parallel with Cloudflare's `cf` CLI for remote review or PR links.
+> **Watch the full HD walkthrough video (18.8s, 1440×956 H.264):** [`docs/demo.mp4`](docs/demo.mp4)
 
 ---
 
-## Requirements & Installation
+## How It Works
 
-- **macOS** with Xcode Command Line Tools (`xcrun simctl`)
-- **[`uv`](https://docs.astral.sh/uv/)** (Python `>= 3.11`)
-- *(Optional)* **[`cf`](https://developers.cloudflare.com/cf/)** (`npm install -g cf@latest`) for Cloudflare R2 uploads
+1. **Capture** — Run `mproof capture` in any iOS repo. No YAML config, no hardcoded simulators: it auto-detects your bundle ID from `*.xcodeproj`, finds booted iPhones, normalizes the status bar to `9:41`, waits for animations to settle, and captures `light`, `dark`, and Dynamic Type (`ax-xl`) on a **single app launch**.
+2. **Review** — Open the generated HTML gallery (locally or on Cloudflare R2). Filter by `Screen × Variant × Device`, step through shots with `←`/`→`, flip variants in place (`1–9`), compare before/after changes, and click to drop a **pin** or drag a **red rectangle** on any bug.
+3. **Fix with minimal tokens** — Click **Copy Agent Prompt** and paste it to your agent. Your agent reads **only** the aligned contact sheet (`sheet.jpg`) or tiny cropped patches around your pins/rectangles—never the raw HTML.
 
-Install globally with `uv`:
+---
+
+## Quick Start
+
+**Requirements:** macOS with Xcode (`xcrun simctl`), [`uv`](https://docs.astral.sh/uv/) (Python `>= 3.11`), and optionally [`cf`](https://developers.cloudflare.com/cf/) (`npm install -g cf@latest`) for Cloudflare R2 publishing.
 
 ```bash
-# From a local clone (editable)
-uv tool install -e /path/to/mproof
-
-# Or directly from Git
+# Install globally
 uv tool install git+https://github.com/zianwar/mproof.git
+
+# Or from a local clone
+uv tool install /path/to/mproof
+
+# Verify
+mproof --version
 ```
 
-Verify installation or update later:
+Capture your first proof bundle inside any iOS project:
 
 ```bash
-mproof --help
-
-# Update editable local install
-cd /path/to/mproof && git pull
-
-# Update git install
-uv tool upgrade mproof
-```
-
----
-
-## The Thoroughness Scale (`--scale`)
-
-Choose the cheapest level of proof that matches your change, or pass `--scale auto`:
-
-| Scale | Devices | Variants | Typical Speed | Best For |
-| :--- | :--- | :--- | :--- | :--- |
-| **`quick`** *(default)* | 1 booted iPhone | `light` | ~1.5s | Copy tweaks, padding adjustments, quick sanity checks |
-| **`standard`** | 1 booted iPhone | `light`, `dark`, `ax-xl` *(1 launch)* | ~4–5s | Single view or component layout edits |
-| **`full`** | All booted iPhones | `light`, `dark`, `ax-xl` | ~10–15s | Multi-screen tasks, shared components, theme/design-system changes |
-| **`auto`** | Computed | Computed | Adaptive | Inspects `git diff` + Swift symbol fan-out to pick `quick`, `standard`, or `full` |
-
-> **How `--scale auto` works (zero config):** `mproof` checks `git diff --numstat` and extracts top-level Swift `struct`/`enum`/`class`/`actor` names from modified non-test `.swift` files. If a modified type (like a theme or shared row component) is referenced by 3+ other Swift files, or 3+ UI files/shots are involved, it automatically escalates to `full`. Small single-file edits stay at `quick`.
-
----
-
-## Workflows & Examples
-
-### 1. Quick single-shot check (~1.5s)
-
-```bash
+# 1. Fast sanity check (~1.5s, 1 booted simulator, Light Mode)
 mproof capture --shot "home:--demo-seed"
-```
 
-Every command outputs compact JSON to stdout so agents spend minimal tokens:
-
-```json
-{
-  "run_id": "20261224-040547",
-  "scale": "quick",
-  "scale_reason": "explicit",
-  "html": ".mproof/20261224-040547/index.html",
-  "sheet": ".mproof/20261224-040547/images/home-iphone-18-pro-max-light.jpg",
-  "shots": ["home-iphone-18-pro-max-light"]
-}
-```
-
-### 2. Single-screen Light, Dark & Dynamic Type (`--scale standard`)
-
-Captures all three variants on a **single app launch** and stitches them into one labeled `images/sheet.jpg` so an agent can inspect everything in **one image read**:
-
-```bash
+# 2. Single screen across Light, Dark, and AX-XL (~4s, 1 launch)
 mproof capture --scale standard --shot "home:--demo-seed"
 ```
 
-![Stitched Light, Dark, and AX-XL contact sheet](docs/images/contact-sheet.jpg)
-
-### 3. Multi-screen & cross-device regression diff (`--scale full --baseline`)
-
-Runs all booted simulators in parallel, compares each matching shot against a previous run (masking the status bar), generates diff overlays, and enables the interactive **Before / After** slider in `index.html`:
-
-```bash
-mproof capture --scale full --baseline 20261224-040547 \
-  --shot "home:--demo-seed" \
-  --shot "subs:--demo-seed --tab-subscriptions" \
-  --shot "cal:--demo-seed --tab-calendar"
-```
-
-### 4. Capture interactive sheets, modals, or Maestro flows (`--current --append`)
-
-Navigate to any state manually (or via Maestro / UI automation), snap what is already on screen without relaunching, and append it into an existing proof bundle:
-
-```bash
-mproof capture --current --name "paywall-sheet" --scale standard --append 20261224-040547
-```
-
-`mproof` adds the new shots into `.mproof/20261224-040547/`, preserves any existing feedback, and rebuilds both `images/sheet.jpg` and `index.html`.
-
-### 5. Human review → agent feedback loop
-
-1. Open `.mproof/<run-id>/index.html` in your browser (or share a deep link like `index.html?shot=<shot-id>`).
-2. Click any screenshot to open the lightbox, click to drop a pin or press-and-drag to draw a rectangle area, choose **🐛 Fix** or **✨ Polish**, and add your note (`Esc` clears the active selection first, then closes the lightbox).
-3. Click **Save HTML** (downloads `index.html` with your comments embedded) or **Copy Feedback JSON**.
-
-![Lightbox review modal with pinned feedback](docs/images/gallery-lightbox.png)
-
-4. Point your agent at the run ID, saved HTML file, or published run URL—it runs `mproof extract` (auto-downloading only `index.html` and the specific images needed for `--crop` into `.mproof/<run-id>/`) to pull **only open comments** plus cropped crosshair or rectangle-highlight patches (never reading the HTML file itself):
-
-```bash
-mproof extract .mproof/20261224-040547/index.html --feedback --crop
-# Or directly from a published R2 run URL (cached locally automatically):
-mproof extract https://proofs.example.com/mproof/20261224-040547/index.html --feedback --crop
-```
+Every command outputs compact JSON to stdout:
 
 ```json
 {
-  "run_id": "20261224-040547",
-  "comments": [
-    {
-      "id": "c1",
-      "shot_id": "home-iphone-18-pro-max-ax-xl",
-      "x": 0.9,
-      "y": 0.105,
-      "rect": null,
-      "tag": "polish",
-      "note": "Check + button breathing room next to navigation title at AX-XL",
-      "status": "open",
-      "crop_path": ".mproof/20261224-040547/images/crops/c1-home-iphone-18-pro-max-ax-xl.png"
-    }
-  ]
+  "run_id": "20261224-074322",
+  "scale": "standard",
+  "scale_reason": "explicit",
+  "html": ".mproof/20261224-074322/index.html",
+  "sheet": ".mproof/20261224-074322/images/sheet.jpg",
+  "shots": ["home-iphone-17e-light", "home-iphone-17e-dark", "home-iphone-17e-ax-xl"]
 }
 ```
 
-*(Drag-rectangle comments populate `"rect": {"x", "y", "w", "h"}` with `"x": null, "y": null`, and `--crop` saves a padded patch with a red outline around the selected area.)*
-
-<p align="left">
-  <img src="docs/images/pin-crop.png" alt="Cropped pin patch with red crosshair" width="240" />
-</p>
-
-5. After fixing the UI, re-capture with `--baseline <run-id>` so you can verify the exact change with the before/after slider.
-
-### 6. Publish to Cloudflare R2 (optional)
-
-Uploads `index.html` and `images/*` in parallel via `cf r2 objects put` with explicit `Content-Type` headers (authenticate once with `cf auth login`):
-
-```bash
-# Pass flags directly
-mproof publish 20261224-040547 \
-  --bucket my-proofs \
-  --public-url https://proofs.example.com \
-  --prefix pipit
-
-# Or set env vars once and pass --publish on capture
-export MPROOF_R2_BUCKET=my-proofs
-export MPROOF_R2_PUBLIC_URL=https://proofs.example.com
-export MPROOF_R2_PREFIX=mproof
-export MPROOF_UI_URL=https://proofs.example.com/ui/latest
-
-# Publish the decoupled static UI bundle once (or whenever you iterate on the UI):
-mproof publish-ui
-
-# Every run HTML is now a ~1 KB stub referencing https://proofs.example.com/ui/latest/mproof.{css,js}:
-mproof capture --scale standard --shot "home:--demo-seed" --publish
-```
+To update later: `uv tool upgrade mproof` (or `uv tool install --force /path/to/mproof` from a local clone).
 
 ---
 
-## Run Bundle Layout
+## Pick Your Scale (`--scale`)
 
-Each run is self-contained under `.mproof/<run-id>/` (add `.mproof/` to your app repo's `.gitignore`):
+Match capture cost to the size of your change, or pass `--scale auto`:
 
-```text
-.mproof/20261224-040547/
-├── index.html                           # ~1 KB UI stub (when MPROOF_UI_URL is set) or inline HTML fallback
-└── images/
-    ├── sheet.jpg                        # Stitched contact sheet (when 2+ shots)
-    ├── home-iphone-18-pro-max-light.jpg
-    ├── home-iphone-18-pro-max-dark.jpg
-    ├── home-iphone-18-pro-max-ax-xl.jpg
-    ├── diff-*.png                       # Generated only when --baseline detects changes
-    └── crops/                           # Generated on demand by `mproof extract --feedback --crop`
+| Scale | Devices | Variants | Typical Speed | Best For |
+| :--- | :--- | :--- | :--- | :--- |
+| **`quick`** *(default)* | 1 booted iPhone | `light` | ~1.5s | Copy tweaks, padding adjustments, quick checks |
+| **`standard`** | 1 booted iPhone | `light`, `dark`, `ax-xl` | ~4–5s | Single view or component edits |
+| **`full`** | All booted iPhones | `light`, `dark`, `ax-xl` | ~15–45s | Multi-screen features, theme/design-system work |
+| **`auto`** | Adaptive | Adaptive | Adaptive | Inspects `git diff` + Swift type fan-out to pick the right tier |
+
+> **Tip:** When 3+ simulators are booted and you only need compact + large form factors, filter with `--devices "17e,pro max"` (UDIDs or name substrings).
+
+---
+
+## Visual Tour
+
+### 1. Aligned Contact Sheet for Instant Inspection
+
+Instead of forcing an agent (or human) to open 12–30 separate PNGs, `mproof` stitches shots into a single row-aligned `images/sheet.jpg` grouped by `(screen, device, variant)` with color-coded `LIGHT` / `DARK` / `AX-XL` badges (and `Δ diff%` pills when comparing against `--baseline`):
+
+![Aligned 6-column contact sheet across Light, Dark, and AX-XL on compact and Pro Max simulators](docs/images/contact-sheet.jpg)
+
+### 2. Screen-Grouped Gallery & Multi-Axis Filters
+
+Open `index.html` (or its published R2 URL) to browse screenshots grouped cleanly by screen, with independent `Screen`, `Variant`, `Device`, `💬 Commented`, and `Δ Changed` filters:
+
+![Screen-grouped mproof HTML review gallery with multi-axis filters](docs/images/gallery-grid.png)
+
+### 3. Keyboard-First Lightbox & Area Annotations
+
+Click any card to open the lightbox:
+- Navigate shots with **`←` / `→`**, switch devices in place (**`17e` / `18 Pro Max`**), and flip variants in place with keys **`1–9`** without closing the modal.
+- Compare against `--baseline` with **Slider**, **Side-by-Side**, or **Diff** modes.
+- **Click** to drop a numbered pin or **press & drag** to highlight a rectangle, pick **🐛 Fix** or **✨ Polish**, and press **`⌘↵`** to add (`Esc` clears the selection first, then closes).
+
+![Lightbox modal showing in-place switchers, red rectangle annotation, and feedback sidebar](docs/images/gallery-lightbox.png)
+
+### 4. One-Click Agent Handoff & Cropped Patches
+
+Click **Copy Agent Prompt** in the header (no HTML download needed) and paste it to your agent. Your agent pipes the feedback JSON straight into `mproof extract --feedback-json - --crop`, which lazily caches only the referenced screenshots and cuts tight patches around every pin and rectangle:
+
+```bash
+mproof extract https://proofs.example.com/mproof/20261224-074322/index.html --feedback-json - --crop <<'EOF'
+{"run_id":"20261224-074322","comments":[{"id":"c2","shot_id":"calendar-iphone-18-pro-max-ax-xl","rect":{"x":0.04,"y":0.77,"w":0.92,"h":0.15},"tag":"fix","note":"Tomorrow pill truncates at AX-XL — allow flexible width"}]}
+EOF
 ```
 
-Inside `index.html`, structured state lives in two JSON script tags:
-- `<script type="application/json" id="mproof-manifest">`
-- `<script type="application/json" id="mproof-feedback">`
+| Pin Crosshair Crop (`pin-crop.png`) | Drag-Rectangle Area Crop (`rect-crop.png`) |
+| :---: | :---: |
+| <img src="docs/images/pin-crop.png" alt="Cropped crosshair patch around a review pin" width="220" /> | <img src="docs/images/rect-crop.png" alt="Cropped red-outline patch around a drag-selected AX-XL truncation bug" width="420" /> |
 
-`mproof extract` parses only the requested block with Python's stdlib `HTMLParser`—keeping agent context clean and token usage minimal.
+*(Prefer offline files? Click **Save HTML** to download `<run-id>-feedback.html` and run `mproof extract path/to/<run-id>-feedback.html --feedback --crop`.)*
+
+---
+
+## Everyday Workflows
+
+### Multi-screen capture + before/after regression diff
+
+```bash
+mproof capture --scale full --devices "17e,pro max" \
+  --baseline 20261224-074322 \
+  --shot "empty-home:--demo-empty" \
+  --shot "calendar:--demo-seed --tab-calendar" \
+  --shot "filter-sheet:--demo-seed --tab-subscriptions --open-filter" \
+  --shot "netflix-detail:--demo-seed --tab-subscriptions --open-preset netflix"
+```
+
+`--baseline` accepts a local run ID, an `index.html` path, or a published R2 URL. Matched baseline images are copied into `images/baseline-*.jpg` so published bundles remain self-contained, and pixel diffs mask out the status bar.
+
+### Append an interactive sheet or Maestro screen (`--current --append`)
+
+Navigate to any state manually or with UI automation, snap what's already on screen, and append it into an existing run without losing prior shots, feedback, or metadata:
+
+```bash
+mproof capture --current --name "paywall-sheet" --scale standard --append 20261224-074322
+```
+
+### Share via Cloudflare R2 + decoupled hosted UI (optional)
+
+Authenticate once with `cf auth login`, save your user-global defaults once via `mproof config` (works seamlessly in non-interactive agent shells too), and publish the static UI bundle once:
+
+```bash
+# 1. Save machine defaults in ~/.config/mproof/config.json
+mproof config \
+  --bucket my-proofs \
+  --public-url https://proofs.example.com \
+  --prefix mproof \
+  --ui-url https://proofs.example.com/ui/latest
+
+# 2. Publish the static UI bundle (auto-purges Cloudflare CDN cache)
+mproof publish-ui
+
+# 3. Capture + publish in one command (subsequent re-publishes skip unchanged files!)
+mproof capture --scale standard --shot "calendar:--demo-seed --tab-calendar" --publish
+```
+
+When `ui_url` (or `MPROOF_UI_URL`) is configured, every run's `index.html` is a thin stub referencing your hosted `mproof.css` and `mproof.js`—so UI upgrades automatically apply to every existing run. Pass `--inline-ui` anytime for a single-file offline HTML bundle.
 
 ---
 
 ## Command Reference
 
-### `mproof capture` *(alias: `mproof run`)*
+<details>
+<summary><strong><code>mproof capture</code></strong> (alias: <code>mproof run</code>) — Capture screenshots & build bundle</summary>
 
 | Flag | Default | Description |
 | :--- | :--- | :--- |
@@ -223,61 +177,72 @@ Inside `index.html`, structured state lives in two JSON script tags:
 | `--variants` | from scale | Comma-separated: `light`, `dark`, `ax-l`, `ax-xl`, `ax-xxl`, `dark-ax-xl` |
 | `--bundle` | auto-detect | Override app bundle ID (auto-detected from `*.xcodeproj`) |
 | `--app` | none | Optional `.app` bundle path to install before capturing |
-| `--baseline` | none | Prior run ID, `index.html` path, or remote run URL for pixel diff & before/after slider |
-| `--append` | none | Append new shots into an existing run ID or remote run URL |
+| `--baseline` | none | Prior run ID, HTML path, or R2 URL for pixel diff & compare modes |
+| `--append` | none | Append shots into an existing run ID or R2 URL |
 | `--out-dir` | `.mproof` | Output root directory |
 | `--wait-launch` | `1.0` | Initial seconds after launch before frame-settle check |
 | `--wait-ui` | `0.9` | Seconds after live appearance / Dynamic Type change |
 | `--keep-status-bar` | off | Skip `9:41` status bar override |
 | `--lossless` | off | Save full-res PNGs instead of quality-88 JPEGs |
-| `--ui-url` | `MPROOF_UI_URL` | Hosted UI base URL for ~1 KB thin HTML stubs (falls back to inline UI if unset) |
-| `--inline-ui` | off | Force inline CSS/JS into `index.html` for offline single-file viewing |
-| `--publish` | off | Upload the bundle to Cloudflare R2 immediately after capture (uses `--r2-bucket`/`--r2-url`/`--r2-prefix` or `MPROOF_R2_*` env vars) |
+| `--ui-url` | config / env | Hosted UI base URL (falls back to inline UI if unset) |
+| `--inline-ui` | off | Inline CSS/JS into `index.html` for offline viewing |
+| `--publish` | off | Upload the bundle to Cloudflare R2 after capture (validated up front) |
+| `--r2-bucket` / `--r2-url` / `--r2-prefix` | config / env | Per-command R2 overrides when `--publish` is set |
 
-### `mproof extract <run-id|path/to/index.html|run-url>`
+</details>
+
+<details>
+<summary><strong><code>mproof extract &lt;run-id|index.html|run-url&gt;</code></strong> — Low-token extraction for agents</summary>
 
 | Flag | Description |
 | :--- | :--- |
-| `--manifest` | Extract manifest JSON (default if no other flag is passed) |
-| `--feedback` | Extract feedback comments from `#mproof-feedback` |
-| `--crop` | With `--feedback`, save cropped crosshair patches in `images/crops/` |
-| `--status open\|all` | Filter feedback comments (`open` by default) |
+| `--manifest` | Extract `#mproof-manifest` JSON (default if no other flag is passed) |
+| `--sheet` | Return only the contact sheet image path (lazily fetches from R2 if needed) |
 | `--shot <shot-id>` | Return metadata and local image path for one shot |
-| `--sheet` | Return the contact sheet image path |
+| `--feedback` | Extract feedback comments from `#mproof-feedback` |
+| `--feedback-json` | Supply external feedback JSON string, `@file.json`, or `-` (stdin) |
+| `--crop` | With `--feedback` / `--feedback-json`, save crosshair or rectangle crops in `images/crops/` |
+| `--status open\|all` | Filter feedback comments (`open` by default) |
+| `--out-dir` | Local cache / lookup root (default: `.mproof`) |
 
-### `mproof publish <run-id|path>`
+</details>
 
-| Flag | Env Fallback | Description |
-| :--- | :--- | :--- |
-| `--bucket` | `MPROOF_R2_BUCKET` | Target Cloudflare R2 bucket name |
-| `--public-url` | `MPROOF_R2_PUBLIC_URL` | Public base URL for the bucket |
-| `--prefix` | `MPROOF_R2_PREFIX` | Optional object key prefix |
+<details>
+<summary><strong><code>mproof publish</code>, <code>mproof publish-ui</code>, & <code>mproof config</code></strong> — R2 hosting & defaults</summary>
 
----
+- **`mproof publish <run-id|path>`** — Uploads `index.html` and `images/*` (excluding `images/crops/`) in parallel via `cf r2 objects put`, automatically skipping files unchanged since the last publish (`--bucket`, `--public-url`, `--prefix`, `--force`).
+- **`mproof publish-ui`** — Uploads `src/mproof/ui/mproof.{css,js}` to R2 (default prefix: `ui/latest`) and purges Cloudflare CDN cache via `cf cache purge` (`--bucket`, `--public-url`, `--prefix`, `--zone`).
+- **`mproof config`** — View or update `~/.config/mproof/config.json` defaults (`--bucket`, `--public-url`, `--prefix`, `--ui-url`, `--zone`; pass `""` to clear a key).
 
-### `mproof publish-ui`
-
-Uploads `src/mproof/ui/mproof.css` and `src/mproof/ui/mproof.js` to Cloudflare R2 (default prefix: `ui/latest`) and automatically purges those URLs from Cloudflare CDN cache via `cf cache purge`, so all thin run HTMLs pick up UI upgrades immediately.
-
-| Flag | Env Fallback | Description |
-| :--- | :--- | :--- |
-| `--bucket` | `MPROOF_R2_BUCKET` | Target Cloudflare R2 bucket name |
-| `--public-url` | `MPROOF_R2_PUBLIC_URL` | Public base URL for the bucket |
-| `--prefix` | `ui/latest` | Object key prefix for UI assets |
-| `--zone` | `MPROOF_CF_ZONE` | Cloudflare zone for cache purge (inferred from `--public-url` if omitted) |
+</details>
 
 ---
 
 ## Using `mproof` with Coding Agents
 
-A compact companion skill is included at [`skills/mproof/SKILL.md`](skills/mproof/SKILL.md). Point your agent setup at it (or copy it into your skills directory) so agents automatically:
-1. Pick the cheapest `--scale` for each change.
-2. Inspect only `sheet.jpg` / single shots—never `index.html`.
-3. Use `mproof extract ... --feedback --crop` when addressing your review pins.
+A compact companion skill is included at [`skills/mproof/SKILL.md`](skills/mproof/SKILL.md). Symlink or copy it into your global agent skills directory (e.g. `~/.agents/skills/mproof`) so agents automatically:
+1. Pick the cheapest `--scale` for each change without probing `--help` or `simctl list`.
+2. Inspect only `sheet.jpg` (never `index.html` or raw manifests).
+3. Use `mproof extract ... --feedback-json - --crop` when addressing your review pins and rectangles.
 
 ---
 
-## Development
+## Bundle Layout & Development
+
+Add `.mproof/` to your app repository's `.gitignore`. Each run is self-contained under `.mproof/<run-id>/`:
+
+```text
+.mproof/20261224-074322/
+├── index.html                           # Thin hosted-UI stub (or offline inline HTML) + embedded JSON
+└── images/
+    ├── sheet.jpg                        # Row-aligned contact sheet (when 2+ shots)
+    ├── calendar-iphone-17e-light.jpg
+    ├── baseline-*.jpg                   # Self-contained baseline copies (when --baseline is used)
+    ├── diff-*.png                       # Highlight overlays (when --baseline detects >0.05% change)
+    └── crops/                           # Generated on demand by `mproof extract ... --crop`
+```
+
+Run tests locally:
 
 ```bash
 uv sync --extra dev
