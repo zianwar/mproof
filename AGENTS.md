@@ -11,7 +11,7 @@
 - `src/mproof/html_bundle.py` — ~1 KB hosted-UI HTML stub (`MPROOF_UI_URL`, `schema_version: 1`), inline offline fallback, and stdlib `HTMLParser` section extractor (`#mproof-manifest`, `#mproof-feedback`).
 - `src/mproof/ui/` — decoupled static review UI (`mproof.css`, `mproof.js`), published independently via `mproof publish-ui`.
 - `src/mproof/remote.py` — `run-url` parsing and lazy asset caching under `.mproof/<run-id>/`.
-- `src/mproof/publish.py` — parallel Cloudflare R2 uploads via `cf r2 objects put`.
+- `src/mproof/publish.py` — parallel Cloudflare R2 uploads via `cf r2 objects put`, plus automatic `cf cache purge` on `publish-ui` (`--zone` / `MPROOF_CF_ZONE` or inferred from `--public-url`).
 - `skills/mproof/SKILL.md` — companion agent skill.
 - `tests/` — `pytest` unit test suite (`uv sync --extra dev`).
 

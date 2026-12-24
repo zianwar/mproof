@@ -73,28 +73,23 @@ button.primary { background: var(--accent); border-color: var(--accent); color: 
 .pin.resolved { opacity: 0.45; }
 .rect-box {
   position: absolute;
-  border: 2px solid #ef4444;
+  border: 2px solid var(--danger);
   background: rgba(239, 68, 68, 0.28);
   border-radius: 4px;
   pointer-events: none;
 }
-.rect-box.tag-polish {
-  border-color: #ef4444;
-  background: rgba(239, 68, 68, 0.28);
-}
 .rect-box.pending {
-  border: 2px solid #ef4444;
   background: rgba(239, 68, 68, 0.24);
 }
 .rect-box.resolved { opacity: 0.4; }
 .rect-badge {
   position: absolute; top: -12px; left: -12px;
   width: 22px; height: 22px; border-radius: 50%;
-  background: #ff3b30; color: #fff; font-size: 11px; font-weight: 700;
+  background: var(--danger); color: #fff; font-size: 11px; font-weight: 700;
   display: flex; align-items: center; justify-content: center;
   border: 2px solid #fff; box-shadow: 0 2px 6px rgba(0,0,0,0.55);
 }
-.rect-box.tag-polish .rect-badge { background: #2563eb; }
+.rect-box.tag-polish .rect-badge { background: var(--info); }
 .tag-row { display: grid; grid-template-columns: 1fr 1fr; gap: 8px; }
 .tag-btn {
   display: flex; align-items: center; justify-content: center; gap: 6px;

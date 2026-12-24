@@ -65,7 +65,12 @@
     const saved = localStorage.getItem(storageKey);
     if (saved) {
       const parsed = JSON.parse(saved);
-      if (Array.isArray(parsed.comments) && parsed.comments.length >= (embeddedFeedback.comments || []).length) {
+      const savedTs = Number(parsed.updated_at || 0);
+      const embeddedTs = Number(embeddedFeedback.updated_at || 0);
+      const useSaved = savedTs > 0
+        ? savedTs >= embeddedTs
+        : Array.isArray(parsed.comments) && parsed.comments.length >= (embeddedFeedback.comments || []).length;
+      if (Array.isArray(parsed.comments) && useSaved) {
         feedback = parsed;
       }
     }
@@ -83,15 +88,18 @@
 
   const el = (id) => document.getElementById(id);
   const safeJson = (obj) => JSON.stringify(obj).replace(/<\//g, "<\\/");
+  let toastTimer = null;
   const toast = (msg) => {
     const t = el("toast");
     t.textContent = msg;
     t.style.display = "block";
-    setTimeout(() => (t.style.display = "none"), 1800);
+    if (toastTimer) clearTimeout(toastTimer);
+    toastTimer = setTimeout(() => (t.style.display = "none"), 1800);
   };
 
-  function persist() {
+  function persist(touch = true) {
     feedback.run_id = manifest.run_id;
+    if (touch) feedback.updated_at = Date.now();
     try { localStorage.setItem(storageKey, JSON.stringify(feedback)); } catch {}
     feedbackEl.textContent = JSON.stringify(feedback);
     const openCount = feedback.comments.filter((c) => c.status !== "resolved").length;
@@ -475,7 +483,7 @@
 
   el("run-id-badge").textContent = manifest.run_id;
   el("scale-badge").textContent = `scale: ${manifest.scale}`;
-  persist();
+  persist(false);
   renderFilters();
   renderGrid();
   const initialShot = new URLSearchParams(window.location.search).get("shot");

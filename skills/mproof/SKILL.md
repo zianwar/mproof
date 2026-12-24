@@ -2,7 +2,7 @@
 name: mproof
 description: >-
   Capture and inspect iOS Simulator visual proof with mproof using low-token
-  contact sheets, self-contained HTML review bundles, and pin-crop feedback
+  contact sheets, thin HTML review bundles, and pin/area-crop feedback
   extraction. Use after iOS UI changes or when addressing HTML review feedback.
 ---
 

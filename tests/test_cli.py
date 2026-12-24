@@ -81,8 +81,10 @@ def test_extract_feedback_with_crop(tmp_path: Path, capsys) -> None:
 def test_publish_invokes_cf_r2_objects_put_with_content_type(tmp_path: Path, capsys) -> None:
     run_dir = tmp_path / "run2"
     img_dir = run_dir / "images"
-    img_dir.mkdir(parents=True)
+    crops_dir = img_dir / "crops"
+    crops_dir.mkdir(parents=True)
     Image.new("RGB", (100, 100), (10, 20, 30)).save(img_dir / "s1.jpg", format="JPEG")
+    Image.new("RGB", (50, 50), (200, 10, 10)).save(crops_dir / "c1-s1.png", format="PNG")
     write_html_bundle(
         run_dir,
         {"run_id": "run2", "scale": "quick", "sheet": "images/s1.jpg", "shots": []},

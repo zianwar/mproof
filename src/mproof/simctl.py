@@ -213,6 +213,8 @@ def _capture_for_device(
         )
 
     captured: list[dict[str, Any]] = []
+    mutated_appearance = False
+    mutated_content_size = False
     try:
         for shot_name, shot_args in shots:
             if not current_only:
@@ -221,6 +223,8 @@ def _capture_for_device(
                 _run(["xcrun", "simctl", "terminate", device.udid, bundle_id], check=False)
                 _run(["xcrun", "simctl", "ui", device.udid, "appearance", "light"], check=False)
                 _run(["xcrun", "simctl", "ui", device.udid, "content_size", "large"], check=False)
+                mutated_appearance = True
+                mutated_content_size = True
                 _run(["xcrun", "simctl", "launch", device.udid, bundle_id, *shot_args])
                 if wait_launch > 0:
                     time.sleep(wait_launch)
@@ -234,10 +238,12 @@ def _capture_for_device(
                 if appearance != prev_appearance:
                     _run(["xcrun", "simctl", "ui", device.udid, "appearance", appearance])
                     prev_appearance = appearance
+                    mutated_appearance = True
                     changed = True
                 if content_size != prev_content_size:
                     _run(["xcrun", "simctl", "ui", device.udid, "content_size", content_size])
                     prev_content_size = content_size
+                    mutated_content_size = True
                     changed = True
                 if changed and wait_ui > 0:
                     time.sleep(wait_ui)
@@ -284,8 +290,10 @@ def _capture_for_device(
                     }
                 )
     finally:
-        _run(["xcrun", "simctl", "ui", device.udid, "appearance", "light"], check=False)
-        _run(["xcrun", "simctl", "ui", device.udid, "content_size", "large"], check=False)
+        if mutated_appearance:
+            _run(["xcrun", "simctl", "ui", device.udid, "appearance", "light"], check=False)
+        if mutated_content_size:
+            _run(["xcrun", "simctl", "ui", device.udid, "content_size", "large"], check=False)
         if not keep_status_bar:
             _run(["xcrun", "simctl", "status_bar", device.udid, "clear"], check=False)
 
@@ -306,9 +314,10 @@ def capture_shots(
     lossless: bool = False,
 ) -> list[dict[str, Any]]:
     images_dir.mkdir(parents=True, exist_ok=True)
-    if len(devices) == 1:
+
+    def _run_one(device: SimDevice) -> list[dict[str, Any]]:
         return _capture_for_device(
-            devices[0],
+            device,
             bundle_id,
             shots,
             variants,
@@ -321,28 +330,14 @@ def capture_shots(
             lossless,
         )
 
+    if len(devices) == 1:
+        return _run_one(devices[0])
+
     results_by_udid: dict[str, list[dict[str, Any]]] = {}
     with ThreadPoolExecutor(max_workers=len(devices)) as pool:
-        futures = {
-            pool.submit(
-                _capture_for_device,
-                device,
-                bundle_id,
-                shots,
-                variants,
-                current_only,
-                images_dir,
-                app_path,
-                wait_launch,
-                wait_ui,
-                keep_status_bar,
-                lossless,
-            ): device.udid
-            for device in devices
-        }
+        futures = {pool.submit(_run_one, device): device.udid for device in devices}
         for future in as_completed(futures):
-            udid = futures[future]
-            results_by_udid[udid] = future.result()
+            results_by_udid[futures[future]] = future.result()
 
     ordered: list[dict[str, Any]] = []
     for device in devices:

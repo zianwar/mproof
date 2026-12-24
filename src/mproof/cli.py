@@ -5,6 +5,7 @@ from __future__ import annotations
 import argparse
 import json
 import os
+import shutil
 import sys
 from datetime import datetime, timezone
 from pathlib import Path
@@ -30,6 +31,29 @@ def _emit(payload: dict[str, Any]) -> None:
 
 def _make_run_id() -> str:
     return datetime.now(timezone.utc).strftime("%Y%m%d-%H%M%S")
+
+
+def _resolve_r2_config(
+    bucket_arg: str | None,
+    url_arg: str | None,
+    prefix_arg: str | None,
+    *,
+    default_prefix: str | None = None,
+    flags_hint: str = "--bucket/--public-url",
+) -> tuple[str, str, str]:
+    bucket = bucket_arg or os.environ.get("MPROOF_R2_BUCKET", "")
+    public_url = url_arg or os.environ.get("MPROOF_R2_PUBLIC_URL", "")
+    if prefix_arg is not None:
+        prefix = prefix_arg
+    elif default_prefix is not None:
+        prefix = default_prefix
+    else:
+        prefix = os.environ.get("MPROOF_R2_PREFIX", "")
+    if not bucket or not public_url:
+        raise RuntimeError(
+            f"Publishing requires {flags_hint} or MPROOF_R2_BUCKET/MPROOF_R2_PUBLIC_URL."
+        )
+    return bucket, public_url, prefix
 
 
 def _resolve_target_html(target: str, out_dir: Path) -> tuple[Path, Path, str | None]:
@@ -143,8 +167,9 @@ def _cmd_capture(args: argparse.Namespace) -> int:
             cur_img = run_dir / shot["image"]
             if not base_img.is_file() or not cur_img.is_file():
                 continue
-            rel_base = os.path.relpath(base_img, run_dir)
-            shot["baseline_image"] = Path(rel_base).as_posix()
+            baseline_copy = run_dir / "images" / f"baseline-{shot['id']}{base_img.suffix}"
+            shutil.copy2(base_img, baseline_copy)
+            shot["baseline_image"] = f"images/{baseline_copy.name}"
             diff_out = run_dir / "images" / f"diff-{shot['id']}.png"
             pct = compute_diff(cur_img, base_img, diff_out)
             shot["diff_pct"] = pct
@@ -176,11 +201,12 @@ def _cmd_capture(args: argparse.Namespace) -> int:
 
     url: str | None = None
     if args.publish:
-        bucket = args.r2_bucket or os.environ.get("MPROOF_R2_BUCKET", "")
-        public_url = args.r2_url or os.environ.get("MPROOF_R2_PUBLIC_URL", "")
-        prefix = args.r2_prefix or os.environ.get("MPROOF_R2_PREFIX", "")
-        if not bucket or not public_url:
-            raise RuntimeError("Publishing requires --r2-bucket/--r2-url or MPROOF_R2_BUCKET/MPROOF_R2_PUBLIC_URL.")
+        bucket, public_url, prefix = _resolve_r2_config(
+            args.r2_bucket,
+            args.r2_url,
+            args.r2_prefix,
+            flags_hint="--r2-bucket/--r2-url",
+        )
         pub = publish_run(run_dir, bucket=bucket, public_url=public_url, prefix=prefix)
         url = pub["url"]
 
@@ -272,26 +298,16 @@ def _cmd_extract(args: argparse.Namespace) -> int:
 def _cmd_publish(args: argparse.Namespace) -> int:
     out_dir = Path(args.out_dir)
     _, run_dir, _ = _resolve_target_html(args.target, out_dir)
-    bucket = args.bucket or os.environ.get("MPROOF_R2_BUCKET", "")
-    public_url = args.public_url or os.environ.get("MPROOF_R2_PUBLIC_URL", "")
-    prefix = args.prefix or os.environ.get("MPROOF_R2_PREFIX", "")
-    if not bucket or not public_url:
-        raise RuntimeError(
-            "Publishing requires --bucket/--public-url or MPROOF_R2_BUCKET/MPROOF_R2_PUBLIC_URL."
-        )
+    bucket, public_url, prefix = _resolve_r2_config(args.bucket, args.public_url, args.prefix)
     _emit(publish_run(run_dir, bucket=bucket, public_url=public_url, prefix=prefix))
     return 0
 
 
 def _cmd_publish_ui(args: argparse.Namespace) -> int:
-    bucket = args.bucket or os.environ.get("MPROOF_R2_BUCKET", "")
-    public_url = args.public_url or os.environ.get("MPROOF_R2_PUBLIC_URL", "")
-    prefix = args.prefix if args.prefix is not None else "ui/latest"
+    bucket, public_url, prefix = _resolve_r2_config(
+        args.bucket, args.public_url, args.prefix, default_prefix="ui/latest"
+    )
     zone = args.zone or os.environ.get("MPROOF_CF_ZONE") or None
-    if not bucket or not public_url:
-        raise RuntimeError(
-            "Publishing UI requires --bucket/--public-url or MPROOF_R2_BUCKET/MPROOF_R2_PUBLIC_URL."
-        )
     _emit(publish_ui(bucket=bucket, public_url=public_url, prefix=prefix, zone=zone))
     return 0
 

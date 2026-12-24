@@ -38,7 +38,7 @@ def _git(cwd: Path, *args: str) -> str:
 
 
 def determine_auto_scale(cwd: Path, shot_count: int) -> tuple[str, str]:
-    numstat = _git(cwd, "diff", "--numstat")
+    numstat = _git(cwd, "diff", "HEAD", "--numstat") or _git(cwd, "diff", "--numstat")
     status = _git(cwd, "status", "--porcelain")
 
     ui_files: set[str] = set()

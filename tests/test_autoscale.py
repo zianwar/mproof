@@ -45,3 +45,12 @@ def test_determine_auto_scale_quick_and_full_fanout(tmp_path: Path) -> None:
     scale2, reason2 = determine_auto_scale(tmp_path, shot_count=1)
     assert scale2 == "full"
     assert "SharedTheme" in reason2
+
+    # Staged large edit (>40 lines) -> standard
+    (tmp_path / "SharedTheme.swift").write_text("struct SharedTheme {}\n", encoding="utf-8")
+    lines = "\n".join(f"    let v{i} = {i}" for i in range(45))
+    (tmp_path / "LeafView.swift").write_text(f"struct LeafView {{\n{lines}\n}}\n", encoding="utf-8")
+    _git(tmp_path, "add", "LeafView.swift")
+    scale3, reason3 = determine_auto_scale(tmp_path, shot_count=1)
+    assert scale3 == "standard"
+    assert "lines changed" in reason3

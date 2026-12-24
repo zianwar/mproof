@@ -116,27 +116,21 @@ def compute_diff(
         if base.size != cur.size:
             base = base.resize(cur.size, Image.Resampling.LANCZOS)
 
-        diff = ImageChops.difference(cur, base)
         w, h = cur.size
         mask_top = int(h * 0.06)
 
-        gray = diff.convert("L")
-        pixels = gray.load()
-        changed = 0
+        gray = ImageChops.difference(cur, base).convert("L")
+        if mask_top > 0:
+            ImageDraw.Draw(gray).rectangle((0, 0, w - 1, mask_top - 1), fill=0)
+
+        mask = gray.point(lambda p: 255 if p > threshold else 0)
+        changed = mask.histogram()[255]
         total = max(1, w * (h - mask_top))
-
-        highlight = cur.copy()
-        h_pix = highlight.load()
-
-        for y in range(mask_top, h):
-            for x in range(w):
-                if pixels[x, y] > threshold:
-                    changed += 1
-                    r, g, b = h_pix[x, y]
-                    h_pix[x, y] = (min(255, int(r * 0.4 + 245 * 0.6)), int(g * 0.35), int(b * 0.35))
 
         pct = round((changed / total) * 100.0, 2)
         if pct > 0.05:
+            tinted = Image.blend(cur, Image.new("RGB", cur.size, (245, 0, 0)), 0.6)
+            highlight = Image.composite(tinted, cur, mask)
             diff_out_path.parent.mkdir(parents=True, exist_ok=True)
             highlight.save(diff_out_path, format="PNG", optimize=True)
         return pct

@@ -72,7 +72,7 @@ def _all_manifest_assets(manifest: dict[str, Any]) -> list[str]:
     if isinstance(sheet, str) and sheet:
         candidates.append(sheet)
     for shot in manifest.get("shots", []):
-        for key in ("image", "diff_image"):
+        for key in ("image", "baseline_image", "diff_image"):
             val = shot.get(key)
             if isinstance(val, str) and val:
                 candidates.append(val)

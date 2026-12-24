@@ -2,7 +2,7 @@
 
 **Zero-config iOS visual-proof CLI** for humans and coding agents.
 
-`mproof` captures iOS Simulator screenshots on a thoroughness scale (`quick` → `standard` → `full` / `auto`), bundles them into a **single self-contained HTML review gallery** (with separate compressed images), lets you drop pinned comments directly on screenshots, and gives agents a **low-token extraction interface** so they never read raw HTML into context.
+`mproof` captures iOS Simulator screenshots on a thoroughness scale (`quick` → `standard` → `full` / `auto`), outputs a **thin HTML review bundle** (~1 KB stub backed by a hosted static UI, or an offline inline single-file fallback) with separate compressed images, lets you drop pins or drag-rectangle comments directly on screenshots, and gives agents a **low-token extraction interface** so they never read raw HTML into context.
 
 ![mproof interactive HTML review gallery](docs/images/gallery-grid.png)
 
@@ -35,10 +35,16 @@ uv tool install -e /path/to/mproof
 uv tool install git+https://github.com/zianwar/mproof.git
 ```
 
-Verify installation:
+Verify installation or update later:
 
 ```bash
 mproof --help
+
+# Update editable local install
+cd /path/to/mproof && git pull
+
+# Update git install
+uv tool upgrade mproof
 ```
 
 ---
@@ -118,7 +124,7 @@ mproof capture --current --name "paywall-sheet" --scale standard --append 202612
 
 ![Lightbox review modal with pinned feedback](docs/images/gallery-lightbox.png)
 
-4. Point your agent at the run ID, saved HTML file, or published run URL—it runs `mproof extract` (auto-downloading missing remote bundles into `.mproof/<run-id>/`) to pull **only open comments** plus cropped crosshair patches around each pin (never reading the HTML file itself):
+4. Point your agent at the run ID, saved HTML file, or published run URL—it runs `mproof extract` (auto-downloading only `index.html` and the specific images needed for `--crop` into `.mproof/<run-id>/`) to pull **only open comments** plus cropped crosshair or rectangle-highlight patches (never reading the HTML file itself):
 
 ```bash
 mproof extract .mproof/20261224-040547/index.html --feedback --crop
@@ -135,6 +141,7 @@ mproof extract https://proofs.example.com/mproof/20261224-040547/index.html --fe
       "shot_id": "home-iphone-18-pro-max-ax-xl",
       "x": 0.9,
       "y": 0.105,
+      "rect": null,
       "tag": "polish",
       "note": "Check + button breathing room next to navigation title at AX-XL",
       "status": "open",
@@ -143,6 +150,8 @@ mproof extract https://proofs.example.com/mproof/20261224-040547/index.html --fe
   ]
 }
 ```
+
+*(Drag-rectangle comments populate `"rect": {"x", "y", "w", "h"}` with `"x": null, "y": null`, and `--crop` saves a padded patch with a red outline around the selected area.)*
 
 <p align="left">
   <img src="docs/images/pin-crop.png" alt="Cropped pin patch with red crosshair" width="240" />
@@ -182,7 +191,7 @@ Each run is self-contained under `.mproof/<run-id>/` (add `.mproof/` to your app
 
 ```text
 .mproof/20261224-040547/
-├── index.html                           # Single self-contained HTML (CSS + JS + JSON blocks)
+├── index.html                           # ~1 KB UI stub (when MPROOF_UI_URL is set) or inline HTML fallback
 └── images/
     ├── sheet.jpg                        # Stitched contact sheet (when 2+ shots)
     ├── home-iphone-18-pro-max-light.jpg
@@ -223,7 +232,7 @@ Inside `index.html`, structured state lives in two JSON script tags:
 | `--lossless` | off | Save full-res PNGs instead of quality-88 JPEGs |
 | `--ui-url` | `MPROOF_UI_URL` | Hosted UI base URL for ~1 KB thin HTML stubs (falls back to inline UI if unset) |
 | `--inline-ui` | off | Force inline CSS/JS into `index.html` for offline single-file viewing |
-| `--publish` | off | Upload the bundle to Cloudflare R2 immediately after capture |
+| `--publish` | off | Upload the bundle to Cloudflare R2 immediately after capture (uses `--r2-bucket`/`--r2-url`/`--r2-prefix` or `MPROOF_R2_*` env vars) |
 
 ### `mproof extract <run-id|path/to/index.html|run-url>`
 
@@ -248,13 +257,14 @@ Inside `index.html`, structured state lives in two JSON script tags:
 
 ### `mproof publish-ui`
 
-Uploads `src/mproof/ui/mproof.css` and `src/mproof/ui/mproof.js` to Cloudflare R2 (default prefix: `ui/latest`) so all thin run HTMLs automatically pick up UI upgrades.
+Uploads `src/mproof/ui/mproof.css` and `src/mproof/ui/mproof.js` to Cloudflare R2 (default prefix: `ui/latest`) and automatically purges those URLs from Cloudflare CDN cache via `cf cache purge`, so all thin run HTMLs pick up UI upgrades immediately.
 
 | Flag | Env Fallback | Description |
 | :--- | :--- | :--- |
 | `--bucket` | `MPROOF_R2_BUCKET` | Target Cloudflare R2 bucket name |
 | `--public-url` | `MPROOF_R2_PUBLIC_URL` | Public base URL for the bucket |
 | `--prefix` | `ui/latest` | Object key prefix for UI assets |
+| `--zone` | `MPROOF_CF_ZONE` | Cloudflare zone for cache purge (inferred from `--public-url` if omitted) |
 
 ---
 

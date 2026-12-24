@@ -69,8 +69,11 @@ def publish_run(
     images_dir = run_dir / "images"
     if images_dir.is_dir():
         for p in sorted(images_dir.rglob("*")):
-            if p.is_file() and not p.name.startswith("."):
-                files.append(p)
+            if not p.is_file() or p.name.startswith("."):
+                continue
+            if "crops" in p.relative_to(images_dir).parts:
+                continue
+            files.append(p)
 
     clean_prefix = prefix.strip("/")
     run_prefix = f"{clean_prefix}/{run_dir.name}" if clean_prefix else run_dir.name
