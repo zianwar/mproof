@@ -2,8 +2,10 @@
 
 from __future__ import annotations
 
+import json
 import mimetypes
 import subprocess
+import urllib.parse
 from concurrent.futures import ThreadPoolExecutor, as_completed
 from pathlib import Path
 from typing import Any
@@ -86,10 +88,35 @@ def publish_run(
     return {"url": url, "uploaded": len(uploaded), "prefix": run_prefix}
 
 
+def _infer_zone(public_url: str) -> str | None:
+    host = (urllib.parse.urlparse(public_url).hostname or "").strip(".")
+    parts = [p for p in host.split(".") if p]
+    if len(parts) < 2:
+        return None
+    return ".".join(parts[-2:])
+
+
+def purge_urls(urls: list[str], zone: str) -> bool:
+    cmd = [
+        "cf",
+        "cache",
+        "purge",
+        "--zone",
+        zone,
+        "--force",
+        "--quiet",
+        "--body",
+        json.dumps({"files": urls}),
+    ]
+    proc = subprocess.run(cmd, capture_output=True, text=True)
+    return proc.returncode == 0
+
+
 def publish_ui(
     bucket: str,
     public_url: str,
     prefix: str = "ui/latest",
+    zone: str | None = None,
 ) -> dict[str, Any]:
     assets = ui_asset_paths()
     clean_prefix = prefix.strip("/")
@@ -113,4 +140,15 @@ def publish_ui(
         if clean_prefix
         else public_url.rstrip("/")
     )
-    return {"ui_url": ui_url, "uploaded": len(uploaded), "files": sorted(uploaded)}
+    resolved_zone = zone or _infer_zone(public_url)
+    purged = False
+    if resolved_zone:
+        asset_urls = [f"{ui_url}/{asset.name}" for asset in assets]
+        purged = purge_urls(asset_urls, resolved_zone)
+
+    return {
+        "ui_url": ui_url,
+        "uploaded": len(uploaded),
+        "files": sorted(uploaded),
+        "purged": purged,
+    }

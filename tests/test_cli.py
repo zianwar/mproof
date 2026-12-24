@@ -148,4 +148,9 @@ def test_publish_ui_uploads_static_bundle(capsys) -> None:
     assert out["ui_url"] == "https://proofs.example.com/ui/latest"
     assert out["uploaded"] == 2
     assert out["files"] == ["ui/latest/mproof.css", "ui/latest/mproof.js"]
-    assert all(c[:4] == ["cf", "r2", "objects", "put"] for c in calls)
+    assert out["purged"] is True
+    put_calls = [c for c in calls if c[:4] == ["cf", "r2", "objects", "put"]]
+    purge_calls = [c for c in calls if c[:3] == ["cf", "cache", "purge"]]
+    assert len(put_calls) == 2
+    assert len(purge_calls) == 1
+    assert "--zone" in purge_calls[0] and "example.com" in purge_calls[0]

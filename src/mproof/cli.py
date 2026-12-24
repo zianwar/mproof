@@ -287,11 +287,12 @@ def _cmd_publish_ui(args: argparse.Namespace) -> int:
     bucket = args.bucket or os.environ.get("MPROOF_R2_BUCKET", "")
     public_url = args.public_url or os.environ.get("MPROOF_R2_PUBLIC_URL", "")
     prefix = args.prefix if args.prefix is not None else "ui/latest"
+    zone = args.zone or os.environ.get("MPROOF_CF_ZONE") or None
     if not bucket or not public_url:
         raise RuntimeError(
             "Publishing UI requires --bucket/--public-url or MPROOF_R2_BUCKET/MPROOF_R2_PUBLIC_URL."
         )
-    _emit(publish_ui(bucket=bucket, public_url=public_url, prefix=prefix))
+    _emit(publish_ui(bucket=bucket, public_url=public_url, prefix=prefix, zone=zone))
     return 0
 
 
@@ -346,6 +347,7 @@ def build_parser() -> argparse.ArgumentParser:
     pub_ui.add_argument("--bucket")
     pub_ui.add_argument("--public-url")
     pub_ui.add_argument("--prefix", default=None, help="R2 prefix for UI assets (default: ui/latest)")
+    pub_ui.add_argument("--zone", default=None, help="Cloudflare zone for cache purge (inferred from public-url)")
     pub_ui.set_defaults(func=_cmd_publish_ui)
 
     return parser
