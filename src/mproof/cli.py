@@ -14,7 +14,15 @@ from typing import Any
 from mproof import __version__
 from mproof.autoscale import determine_auto_scale
 from mproof.html_bundle import extract_section, write_html_bundle
-from mproof.imaging import build_contact_sheet, compute_diff, crop_pin_patch, crop_rect_patch, order_shots
+from mproof.imaging import (
+    build_contact_sheet,
+    build_crops_sheet,
+    compute_diff,
+    crop_pin_patch,
+    crop_rect_patch,
+    describe_region,
+    order_shots,
+)
 from mproof.publish import publish_run, publish_ui
 from mproof.remote import ensure_remote_assets, fetch_remote_html, fetch_remote_run, is_run_url
 from mproof.simctl import capture_shots, detect_bundle_id, parse_shot_spec, resolve_devices
@@ -176,7 +184,13 @@ def _cmd_capture(args: argparse.Namespace) -> int:
             scale_reason = existing_manifest.get("scale_reason", scale_reason)
 
     default_devices, default_variants = SCALE_DEFAULTS[capture_scale]
-    device_spec = args.devices or default_devices
+    if args.devices:
+        device_spec = args.devices
+    elif default_devices == "auto":
+        cfg = _load_user_config()
+        device_spec = os.environ.get("MPROOF_DEFAULT_DEVICE") or cfg.get("default_device") or "auto"
+    else:
+        device_spec = default_devices
     variants = (
         [v.strip() for v in args.variants.split(",") if v.strip()]
         if args.variants
@@ -330,27 +344,32 @@ def _cmd_extract(args: argparse.Namespace) -> int:
             if args.feedback_json
             else extract_section(html_path, "mproof-feedback")
         )
-        comments = list(fb.get("comments", []))
+        raw_comments = list(fb.get("comments", []))
         if args.status == "open":
-            comments = [c for c in comments if c.get("status", "open") != "resolved"]
+            raw_comments = [c for c in raw_comments if c.get("status", "open") != "resolved"]
 
+        shots_by_id = {s["id"]: s for s in manifest.get("shots", [])}
+        comments: list[dict[str, Any]] = []
+        shot_specs: dict[str, list[str]] = {}
+        for c in raw_comments:
+            cleaned = {k: v for k, v in c.items() if v is not None}
+            comments.append(cleaned)
+            shot = shots_by_id.get(cleaned.get("shot_id", ""))
+            if shot and shot.get("name") and shot["name"] not in shot_specs:
+                shot_specs[shot["name"]] = list(shot.get("args", []))
+
+        crops_sheet_path: str | None = None
         if args.crop:
-            shots_by_id = {s["id"]: s for s in manifest.get("shots", [])}
             if base_url:
                 needed_imgs = [
                     shots_by_id[c["shot_id"]]["image"]
                     for c in comments
-                    if (isinstance(c.get("rect"), dict) or (c.get("x") is not None and c.get("y") is not None))
-                    and c.get("shot_id") in shots_by_id
-                    and shots_by_id[c["shot_id"]].get("image")
+                    if c.get("shot_id") in shots_by_id and shots_by_id[c["shot_id"]].get("image")
                 ]
                 ensure_remote_assets(base_url, run_dir, needed_imgs)
             fallback_dir = out_dir / fb.get("run_id", manifest["run_id"])
+            crop_sheet_entries: list[dict[str, Any]] = []
             for c in comments:
-                has_rect = isinstance(c.get("rect"), dict)
-                has_pin = c.get("x") is not None and c.get("y") is not None
-                if not has_rect and not has_pin:
-                    continue
                 shot = shots_by_id.get(c.get("shot_id", ""))
                 if not shot:
                     continue
@@ -359,14 +378,42 @@ def _cmd_extract(args: argparse.Namespace) -> int:
                     img_path = fallback_dir / shot["image"]
                 if not img_path.is_file():
                     continue
+                has_rect = isinstance(c.get("rect"), dict)
+                has_pin = c.get("x") is not None and c.get("y") is not None
+                if not has_rect and not has_pin:
+                    c["image_path"] = str(img_path)
+                    continue
                 crop_out = run_dir / "images" / "crops" / f"{c['id']}-{shot['id']}.png"
                 if has_rect:
-                    crop_rect_patch(img_path, c["rect"], crop_out)
+                    r = c["rect"]
+                    crop_rect_patch(img_path, r, crop_out)
+                    c["region"] = describe_region(
+                        float(r["x"]) + float(r["w"]) / 2.0,
+                        float(r["y"]) + float(r["h"]) / 2.0,
+                    )
                 else:
                     crop_pin_patch(img_path, float(c["x"]), float(c["y"]), crop_out)
+                    c["region"] = describe_region(float(c["x"]), float(c["y"]))
                 c["crop_path"] = str(crop_out)
+                crop_sheet_entries.append(c)
 
-        _emit({"run_id": fb.get("run_id", manifest["run_id"]), "comments": comments})
+            if len(crop_sheet_entries) >= 2:
+                sheet_out = build_crops_sheet(
+                    crop_sheet_entries,
+                    run_dir / "images" / "crops" / "sheet.jpg",
+                )
+                if sheet_out is not None:
+                    crops_sheet_path = str(sheet_out)
+
+        result_payload: dict[str, Any] = {
+            "run_id": fb.get("run_id", manifest["run_id"]),
+            "comments": comments,
+        }
+        if crops_sheet_path:
+            result_payload["crops_sheet"] = crops_sheet_path
+        if shot_specs:
+            result_payload["shot_specs"] = shot_specs
+        _emit(result_payload)
         return 0
 
     # Default or --manifest
@@ -401,6 +448,7 @@ def _cmd_config(args: argparse.Namespace) -> int:
         "r2_prefix": args.prefix,
         "ui_url": args.ui_url,
         "cf_zone": args.zone,
+        "default_device": args.device,
     }
     changed = False
     for key, val in updates.items():
@@ -480,6 +528,7 @@ def build_parser() -> argparse.ArgumentParser:
     cfg_cmd.add_argument("--prefix", default=None, help="Default R2 object prefix")
     cfg_cmd.add_argument("--ui-url", default=None, help="Default hosted static UI base URL")
     cfg_cmd.add_argument("--zone", default=None, help="Default Cloudflare zone for cache purge")
+    cfg_cmd.add_argument("--device", default=None, help="Default simulator name/UDID for quick/standard capture")
     cfg_cmd.set_defaults(func=_cmd_config)
 
     return parser

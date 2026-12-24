@@ -2,12 +2,14 @@
 
 from __future__ import annotations
 
+import base64
 import json
 from html.parser import HTMLParser
 from pathlib import Path
 from typing import Any
 
 UI_DIR = Path(__file__).parent / "ui"
+DEVICES_DIR = UI_DIR / "devices"
 
 
 def _safe_json_for_script(data: Any) -> str:
@@ -53,7 +55,24 @@ def extract_section(html_path: Path, section_id: str) -> dict[str, Any]:
 
 
 def ui_asset_paths() -> list[Path]:
-    return [UI_DIR / "mproof.css", UI_DIR / "mproof.js"]
+    assets = [UI_DIR / "mproof.css", UI_DIR / "mproof.js"]
+    if DEVICES_DIR.is_dir():
+        assets.extend(sorted(p for p in DEVICES_DIR.glob("*.png") if p.is_file()))
+    return assets
+
+
+def _inline_device_icons_script() -> str:
+    if not DEVICES_DIR.is_dir():
+        return ""
+    icons: dict[str, str] = {}
+    for p in sorted(DEVICES_DIR.glob("*.png")):
+        if not p.is_file():
+            continue
+        b64 = base64.b64encode(p.read_bytes()).decode("ascii")
+        icons[p.name] = f"data:image/png;base64,{b64}"
+    if not icons:
+        return ""
+    return f"window.__MPROOF_DEVICE_ICONS__={_safe_json_for_script(icons)};\n"
 
 
 def write_html_bundle(
@@ -73,7 +92,7 @@ def write_html_bundle(
         css = (UI_DIR / "mproof.css").read_text(encoding="utf-8")
         js = (UI_DIR / "mproof.js").read_text(encoding="utf-8")
         head_ui = f'<style data-mproof-ui="css">\n{css}\n</style>'
-        body_ui = f'<script data-mproof-ui="js">\n{js}\n</script>'
+        body_ui = f'<script data-mproof-ui="js">\n{_inline_device_icons_script()}{js}\n</script>'
 
     html = "\n".join(
         [

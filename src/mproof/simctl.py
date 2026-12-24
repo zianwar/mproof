@@ -54,6 +54,30 @@ def _run(cmd: list[str], check: bool = True) -> subprocess.CompletedProcess[str]
     return result
 
 
+def _iphone_model_rank(name: str) -> tuple[int, int, int]:
+    """Return (is_standard_pro, generation, tier) for preferring latest iPhone Pro."""
+    low = name.lower()
+    gen_match = re.search(r"iphone\s+(\d+)", low)
+    gen = int(gen_match.group(1)) if gen_match else 0
+
+    if "pro" in low and "max" not in low:
+        return (1, gen, 5)
+    if "pro max" in low:
+        return (0, gen, 4)
+    if gen > 0 and not any(tok in low for tok in ("plus", "air", "mini", "se", "duo")) and not re.search(r"\d+e\b", low):
+        return (0, gen, 3)
+    if "air" in low or "plus" in low:
+        return (0, gen, 2)
+    if re.search(r"\d+e\b", low) or any(tok in low for tok in ("mini", "se", "duo")):
+        return (0, gen, 1)
+    return (0, gen, 0)
+
+
+def _auto_sort_key(d: SimDevice) -> tuple[Any, ...]:
+    is_pro, gen, tier = _iphone_model_rank(d.name)
+    return (_parse_runtime_version(d.runtime), is_pro, gen, tier, d.state == "Booted", d.name)
+
+
 def parse_available_iphones(payload: dict[str, Any]) -> list[SimDevice]:
     devices: list[SimDevice] = []
     for runtime, entries in payload.get("devices", {}).items():
@@ -73,10 +97,7 @@ def parse_available_iphones(payload: dict[str, Any]) -> list[SimDevice]:
                     state=entry.get("state", "Shutdown"),
                 )
             )
-    devices.sort(
-        key=lambda d: (d.state == "Booted", _parse_runtime_version(d.runtime), d.name),
-        reverse=True,
-    )
+    devices.sort(key=_auto_sort_key, reverse=True)
     return devices
 
 
@@ -111,23 +132,42 @@ def resolve_devices(
 
     for token in tokens:
         low = token.lower()
-        if low in {"auto", "booted"}:
-            booted = [d for d in devices if d.state == "Booted"]
-            pick = booted[0] if booted else devices[0]
+        if low == "auto":
+            ranked = sorted(devices, key=_auto_sort_key, reverse=True)
+            pick = ranked[0]
+            if pick.udid not in seen:
+                seen.add(pick.udid)
+                selected.append(pick)
+        elif low == "booted":
+            booted = sorted(
+                [d for d in devices if d.state == "Booted"],
+                key=_auto_sort_key,
+                reverse=True,
+            )
+            pick = booted[0] if booted else sorted(devices, key=_auto_sort_key, reverse=True)[0]
             if pick.udid not in seen:
                 seen.add(pick.udid)
                 selected.append(pick)
         elif low == "all-booted":
-            booted = [d for d in devices if d.state == "Booted"]
-            picks = booted if booted else [devices[0]]
+            booted = sorted(
+                [d for d in devices if d.state == "Booted"],
+                key=_auto_sort_key,
+                reverse=True,
+            )
+            picks = booted if booted else [sorted(devices, key=_auto_sort_key, reverse=True)[0]]
             for pick in picks:
                 if pick.udid not in seen:
                     seen.add(pick.udid)
                     selected.append(pick)
         else:
-            match = next((d for d in devices if d.udid.lower() == low), None)
+            ranked = sorted(devices, key=_auto_sort_key, reverse=True)
+            match = next((d for d in ranked if d.udid.lower() == low), None)
             if match is None:
-                match = next((d for d in devices if low in d.name.lower()), None)
+                match = next((d for d in ranked if d.name.lower() == low), None)
+            if match is None:
+                match = next((d for d in ranked if d.name.lower().endswith(low)), None)
+            if match is None:
+                match = next((d for d in ranked if low in d.name.lower()), None)
             if match is None:
                 raise RuntimeError(f"No available iPhone simulator matching '{token}'.")
             if match.udid not in seen:

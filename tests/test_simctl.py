@@ -8,31 +8,41 @@ from mproof.simctl import (
 )
 
 
-def test_parse_and_resolve_devices_prefers_booted_and_newest_runtime() -> None:
+def test_parse_and_resolve_devices_prefers_latest_pro_and_supports_booted() -> None:
     payload = {
         "devices": {
             "com.apple.CoreSimulator.SimRuntime.iOS-18-0": [
-                {"udid": "U-OLD", "name": "iPhone Alpha", "state": "Shutdown", "isAvailable": True},
+                {"udid": "U-OLD", "name": "iPhone 16 Pro", "state": "Shutdown", "isAvailable": True},
                 {"udid": "U-IPAD", "name": "iPad Test", "state": "Booted", "isAvailable": True},
             ],
-            "com.apple.CoreSimulator.SimRuntime.iOS-19-2": [
-                {"udid": "U-NEW-OFF", "name": "iPhone Beta", "state": "Shutdown", "isAvailable": True},
-                {"udid": "U-NEW-ON", "name": "iPhone Gamma", "state": "Booted", "isAvailable": True},
+            "com.apple.CoreSimulator.SimRuntime.iOS-27-3": [
+                {"udid": "U-18-PRO", "name": "iPhone 18 Pro", "state": "Shutdown", "isAvailable": True},
+                {"udid": "U-18-MAX", "name": "iPhone 18 Pro Max", "state": "Booted", "isAvailable": True},
+                {"udid": "U-17-PRO", "name": "iPhone 17 Pro", "state": "Booted", "isAvailable": True},
+                {"udid": "U-17E", "name": "iPhone 17e", "state": "Booted", "isAvailable": True},
                 {"udid": "U-UNAVAIL", "name": "iPhone Dead", "state": "Shutdown", "isAvailable": False},
             ],
         }
     }
     devices = parse_available_iphones(payload)
-    assert [d.udid for d in devices] == ["U-NEW-ON", "U-NEW-OFF", "U-OLD"]
+    # Latest runtime + standard Pro (non-Max) ranks #1
+    assert devices[0].udid == "U-18-PRO"
+    assert devices[-1].udid == "U-OLD"
 
+    # auto prefers latest iPhone Pro (iPhone 18 Pro) even if Pro Max / 17e are booted
     auto = resolve_devices("auto", available=devices, boot=False)
-    assert [d.udid for d in auto] == ["U-NEW-ON"]
+    assert [d.udid for d in auto] == ["U-18-PRO"]
+
+    # booted stays strictly within booted devices, preferring Pro over Pro Max / e
+    booted = resolve_devices("booted", available=devices, boot=False)
+    assert [d.udid for d in booted] == ["U-17-PRO"]
 
     all_booted = resolve_devices("all-booted", available=devices, boot=False)
-    assert [d.udid for d in all_booted] == ["U-NEW-ON"]
+    assert [d.udid for d in all_booted] == ["U-17-PRO", "U-18-MAX", "U-17E"]
 
-    by_sub = resolve_devices("beta", available=devices, boot=False)
-    assert [d.udid for d in by_sub] == ["U-NEW-OFF"]
+    # "18 pro" matches iPhone 18 Pro (exact suffix), not iPhone 18 Pro Max
+    by_sub = resolve_devices("18 pro", available=devices, boot=False)
+    assert [d.udid for d in by_sub] == ["U-18-PRO"]
 
     by_udid = resolve_devices("u-old", available=devices, boot=False)
     assert [d.udid for d in by_udid] == ["U-OLD"]

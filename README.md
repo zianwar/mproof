@@ -12,9 +12,9 @@ Capture iOS Simulator screenshots on a thoroughness scale (`quick` → `standard
 
 ## How It Works
 
-1. **Capture** — Run `mproof capture` in any iOS repo. No YAML config, no hardcoded simulators: it auto-detects your bundle ID from `*.xcodeproj`, finds booted iPhones, normalizes the status bar to `9:41`, waits for animations to settle, and captures `light`, `dark`, and Dynamic Type (`ax-xl`) on a **single app launch**.
-2. **Review** — Open the generated HTML gallery (locally or on Cloudflare R2). Filter by `Screen × Variant × Device`, step through shots with `←`/`→`, flip variants in place (`1–9`), compare before/after changes, and click to drop a **pin** or drag a **red rectangle** on any bug.
-3. **Fix with minimal tokens** — Click **Copy Agent Prompt** and paste it to your agent. Your agent reads **only** the aligned contact sheet (`sheet.jpg`) or tiny cropped patches around your pins/rectangles—never the raw HTML.
+1. **Capture** — Run `mproof capture` in any iOS repo. No YAML config, no hardcoded simulators: it auto-detects your bundle ID from `*.xcodeproj`, defaults to the latest standard iPhone Pro simulator (e.g. `iPhone 18 Pro`), normalizes the status bar to `9:41`, waits for animations to settle, and captures `light`, `dark`, and Dynamic Type (`ax-xl`) on a **single app launch**.
+2. **Review** — Open the generated HTML gallery (locally or on Cloudflare R2). Pick a device from the left sidebar (with accurate device PNG icons), filter by `Screen × Variant`, step through screens on that device with `←`/`→`, flip variants in place (`1–9`), compare before/after changes, and click to drop a **pin** or drag a **red rectangle** on any bug.
+3. **Fix with minimal tokens** — Click **Copy Agent Prompt** (in the header or lightbox sidebar) and paste it to your agent. Your agent reads **only** the aligned contact sheet (`sheet.jpg`) or a single labeled `crops_sheet` around your pins/rectangles—never the raw HTML.
 
 ---
 
@@ -66,12 +66,12 @@ Match capture cost to the size of your change, or pass `--scale auto`:
 
 | Scale | Devices | Variants | Typical Speed | Best For |
 | :--- | :--- | :--- | :--- | :--- |
-| **`quick`** *(default)* | 1 booted iPhone | `light` | ~1.5s | Copy tweaks, padding adjustments, quick checks |
-| **`standard`** | 1 booted iPhone | `light`, `dark`, `ax-xl` | ~4–5s | Single view or component edits |
-| **`full`** | All booted iPhones | `light`, `dark`, `ax-xl` | ~15–45s | Multi-screen features, theme/design-system work |
+| **`quick`** *(default)* | Latest `iPhone Pro` (1 sim) | `light` | ~1.5s | Fast day-to-day iteration, multi-screen checks, feedback fixes |
+| **`standard`** | Latest `iPhone Pro` (1 sim) | `light`, `dark`, `ax-xl` | ~4–5s | Checking Dark Mode & Dynamic Type on one device |
+| **`full`** | All booted iPhones | `light`, `dark`, `ax-xl` | ~15–45s | Final validation across multiple form factors & font sizes |
 | **`auto`** | Adaptive | Adaptive | Adaptive | Inspects `git diff` + Swift type fan-out to pick the right tier |
 
-> **Tip:** When 3+ simulators are booted and you only need compact + large form factors, filter with `--devices "17e,pro max"` (UDIDs or name substrings).
+> **Tip:** Override the default single device anytime with `mproof config --device "18 pro"` (or per-run `--devices "17e,18 pro,18 pro max"`).
 
 ---
 
@@ -83,24 +83,24 @@ Instead of forcing an agent (or human) to open 12–30 separate PNGs, `mproof` s
 
 ![Aligned 6-column contact sheet across Light, Dark, and AX-XL on compact and Pro Max simulators](docs/images/contact-sheet.jpg)
 
-### 2. Screen-Grouped Gallery & Multi-Axis Filters
+### 2. Device-Grouped Gallery, Left Device Sidebar & Light/Dark Theme
 
-Open `index.html` (or its published R2 URL) to browse screenshots grouped cleanly by screen, with independent `Screen`, `Variant`, `Device`, `💬 Commented`, and `Δ Changed` filters:
+Open `index.html` (or its published R2 URL) to browse screenshots grouped by device: pick a device from the left sidebar (with accurate hardware PNG icons and open-comment counts), toggle **Light / Dark mode** from the header (follows system preference and persists), and filter that device's screens by `Screen`, `Variant`, `💬 Commented`, and `Δ Changed`:
 
-![Screen-grouped mproof HTML review gallery with multi-axis filters](docs/images/gallery-grid.png)
+![Device-grouped mproof HTML review gallery with left device sidebar and PNG device icons](docs/images/gallery-grid.png)
 
 ### 3. Keyboard-First Lightbox & Area Annotations
 
 Click any card to open the lightbox:
-- Navigate shots with **`←` / `→`**, switch devices in place (**`17e` / `18 Pro Max`**), and flip variants in place with keys **`1–9`** without closing the modal.
+- Navigate screens **within the active device** using **`←` / `→`** (or the toolbar screen switcher) without accidentally jumping into another device; flip variants in place with keys **`1–9`**.
 - Compare against `--baseline` with **Slider**, **Side-by-Side**, or **Diff** modes.
-- **Click** to drop a numbered pin or **press & drag** to highlight a rectangle, pick **🐛 Fix** or **✨ Polish**, and press **`⌘↵`** to add (`Esc` clears the selection first, then closes).
+- **Click** to drop a numbered pin or **press & drag** to highlight a rectangle, pick **🐛 Fix** or **✨ Polish**, press **`⌘↵`** to add, and click **Copy Agent Prompt** right from the sidebar footer (close anytime via the top-right **`×`** button or **`Esc`**).
 
 ![Lightbox modal showing in-place switchers, red rectangle annotation, and feedback sidebar](docs/images/gallery-lightbox.png)
 
 ### 4. One-Click Agent Handoff & Cropped Patches
 
-Click **Copy Agent Prompt** in the header (no HTML download needed) and paste it to your agent. Your agent pipes the feedback JSON straight into `mproof extract --feedback-json - --crop`, which lazily caches only the referenced screenshots and cuts tight patches around every pin and rectangle:
+Click **Copy Agent Prompt** in the header or lightbox sidebar footer (no HTML download needed) and paste it to your agent. Your agent pipes the compact feedback JSON straight into `mproof extract --feedback-json - --crop`, which runs offline against `.mproof/<run-id>/` when cached locally (or lazily downloads only the referenced shots from R2), stitches multi-comment crops into a single labeled **`crops_sheet`** (`images/crops/sheet.jpg`), attaches coarse **`region`** hints + shot-level **`image_path`**s, and returns affected **`shot_specs`** for `--baseline` re-capture:
 
 ```bash
 mproof extract https://proofs.example.com/mproof/20261224-074322/index.html --feedback-json - --crop <<'EOF'
@@ -173,7 +173,7 @@ When `ui_url` (or `MPROOF_UI_URL`) is configured, every run's `index.html` is a 
 | `--shot "name:args"` | `home` | Repeatable screen label + launch arguments |
 | `--current` | off | Capture what is currently on screen without relaunching |
 | `--name` | `current` | Label for `--current` captures |
-| `--devices` | from scale | `auto`, `all-booted`, or comma-separated UDIDs / name substrings |
+| `--devices` | from scale | `auto` (latest `iPhone Pro`), `booted`, `all-booted`, or comma-separated UDIDs / name substrings |
 | `--variants` | from scale | Comma-separated: `light`, `dark`, `ax-l`, `ax-xl`, `ax-xxl`, `dark-ax-xl` |
 | `--bundle` | auto-detect | Override app bundle ID (auto-detected from `*.xcodeproj`) |
 | `--app` | none | Optional `.app` bundle path to install before capturing |
@@ -201,7 +201,7 @@ When `ui_url` (or `MPROOF_UI_URL`) is configured, every run's `index.html` is a 
 | `--shot <shot-id>` | Return metadata and local image path for one shot |
 | `--feedback` | Extract feedback comments from `#mproof-feedback` |
 | `--feedback-json` | Supply external feedback JSON string, `@file.json`, or `-` (stdin) |
-| `--crop` | With `--feedback` / `--feedback-json`, save crosshair or rectangle crops in `images/crops/` |
+| `--crop` | With `--feedback` / `--feedback-json`, save scale-aware crops + labeled `crops_sheet` in `images/crops/`, `region` hints, shot-level `image_path`, and `shot_specs` |
 | `--status open\|all` | Filter feedback comments (`open` by default) |
 | `--out-dir` | Local cache / lookup root (default: `.mproof`) |
 
@@ -211,8 +211,8 @@ When `ui_url` (or `MPROOF_UI_URL`) is configured, every run's `index.html` is a 
 <summary><strong><code>mproof publish</code>, <code>mproof publish-ui</code>, & <code>mproof config</code></strong> — R2 hosting & defaults</summary>
 
 - **`mproof publish <run-id|path>`** — Uploads `index.html` and `images/*` (excluding `images/crops/`) in parallel via `cf r2 objects put`, automatically skipping files unchanged since the last publish (`--bucket`, `--public-url`, `--prefix`, `--force`).
-- **`mproof publish-ui`** — Uploads `src/mproof/ui/mproof.{css,js}` to R2 (default prefix: `ui/latest`) and purges Cloudflare CDN cache via `cf cache purge` (`--bucket`, `--public-url`, `--prefix`, `--zone`).
-- **`mproof config`** — View or update `~/.config/mproof/config.json` defaults (`--bucket`, `--public-url`, `--prefix`, `--ui-url`, `--zone`; pass `""` to clear a key).
+- **`mproof publish-ui`** — Uploads `src/mproof/ui/mproof.{css,js}` and `devices/*.png` to R2 (default prefix: `ui/latest`) and purges Cloudflare CDN cache via `cf cache purge` (`--bucket`, `--public-url`, `--prefix`, `--zone`).
+- **`mproof config`** — View or update `~/.config/mproof/config.json` defaults (`--bucket`, `--public-url`, `--prefix`, `--ui-url`, `--zone`, `--device`; pass `""` to clear a key).
 
 </details>
 

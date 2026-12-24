@@ -5,10 +5,12 @@ from PIL import Image
 from mproof.imaging import (
     _sheet_placements,
     build_contact_sheet,
+    build_crops_sheet,
     compute_diff,
     convert_shot,
     crop_pin_patch,
     crop_rect_patch,
+    describe_region,
     frames_differ_pct,
     is_likely_blank,
 )
@@ -140,3 +142,28 @@ def test_crop_rect_patch(tmp_path: Path) -> None:
     assert out.is_file()
     with Image.open(out) as im:
         assert im.size == (220, 220)
+
+    # Default scale-aware padding expands surrounding context on large 3x screenshots
+    src3x = _make_png(tmp_path / "src3x.png", (30, 60, 90), size=(1200, 2600))
+    out3x = tmp_path / "crops" / "r3x.png"
+    crop_rect_patch(src3x, {"x": 0.4, "y": 0.4, "w": 0.2, "h": 0.05}, out3x)
+    with Image.open(out3x) as im:
+        # 240 + 2*96 = 432 wide, 130 + 2*96 = 322 tall
+        assert im.size == (432, 322)
+
+
+def test_describe_region_and_build_crops_sheet(tmp_path: Path) -> None:
+    assert describe_region(0.15, 0.08) == "top-left"
+    assert describe_region(0.75, 0.08) == "top-right"
+    assert describe_region(0.5, 0.5) == "center"
+    assert describe_region(0.5, 0.9) == "bottom"
+
+    c1 = _make_png(tmp_path / "c1.png", (40, 80, 120), size=(300, 140))
+    c2 = _make_png(tmp_path / "c2.png", (120, 60, 40), size=(260, 180))
+    entries = [
+        {"id": "c1", "tag": "fix", "shot_id": "home-18pro-light", "note": "Remove pill", "region": "top-left", "crop_path": str(c1)},
+        {"id": "c2", "tag": "polish", "shot_id": "paywall-18pro-light", "note": "Tighten spacing", "region": "bottom", "crop_path": str(c2)},
+    ]
+    sheet = build_crops_sheet(entries, tmp_path / "crops_sheet.jpg")
+    assert sheet is not None and sheet.is_file()
+    assert build_crops_sheet(entries[:1], tmp_path / "single.jpg") is None

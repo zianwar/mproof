@@ -60,4 +60,11 @@ def test_thin_hosted_ui_stub(tmp_path: Path) -> None:
     assert len(text) < 1500
     assert 'href="https://proofs.example.com/ui/latest/mproof.css"' in text
     assert 'src="https://proofs.example.com/ui/latest/mproof.js"' in text
+    assert "__MPROOF_DEVICE_ICONS__" not in text
     assert extract_section(html_path, "mproof-manifest")["run_id"] == "20261223-120001"
+
+    inline_dir = tmp_path / "inline"
+    inline_html = write_html_bundle(inline_dir, manifest, ui_url=None)
+    inline_text = inline_html.read_text(encoding="utf-8")
+    assert "__MPROOF_DEVICE_ICONS__" in inline_text
+    assert "iphone-pro.png" in inline_text

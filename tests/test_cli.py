@@ -24,6 +24,7 @@ def test_extract_feedback_with_crop(tmp_path: Path, capsys) -> None:
                 "name": "home",
                 "device": "Sim",
                 "variant": "light",
+                "args": ["--demo-seed"],
                 "image": "images/s1.jpg",
                 "width": 500,
                 "height": 1000,
@@ -54,6 +55,16 @@ def test_extract_feedback_with_crop(tmp_path: Path, capsys) -> None:
                 "status": "open",
             },
             {
+                "id": "c4",
+                "shot_id": "s1",
+                "x": None,
+                "y": None,
+                "rect": None,
+                "tag": "polish",
+                "note": "Revise copy overall",
+                "status": "open",
+            },
+            {
                 "id": "c2",
                 "shot_id": "s1",
                 "x": 0.2,
@@ -72,10 +83,20 @@ def test_extract_feedback_with_crop(tmp_path: Path, capsys) -> None:
         assert exc.code == 0
 
     out = json.loads(capsys.readouterr().out)
-    assert len(out["comments"]) == 2
-    assert [c["id"] for c in out["comments"]] == ["c1", "c3"]
+    assert len(out["comments"]) == 3
+    assert [c["id"] for c in out["comments"]] == ["c1", "c3", "c4"]
     assert Path(out["comments"][0]["crop_path"]).is_file()
+    assert out["comments"][0]["region"] == "center"
     assert Path(out["comments"][1]["crop_path"]).is_file()
+    assert "x" not in out["comments"][1]
+    assert out["comments"][1]["region"] == "middle-left"
+    # Shot-level comment includes image_path and strips nulls
+    assert Path(out["comments"][2]["image_path"]).is_file()
+    assert "crop_path" not in out["comments"][2]
+    assert "rect" not in out["comments"][2]
+    # Multi-crop generates a single labeled crops_sheet + shot_specs for baseline re-capture
+    assert Path(out["crops_sheet"]).is_file()
+    assert out["shot_specs"] == {"home": ["--demo-seed"]}
 
 
 def test_publish_invokes_cf_r2_objects_put_with_content_type(tmp_path: Path, capsys) -> None:
@@ -148,12 +169,14 @@ def test_publish_ui_uploads_static_bundle(capsys) -> None:
 
     out = json.loads(capsys.readouterr().out)
     assert out["ui_url"] == "https://proofs.example.com/ui/latest"
-    assert out["uploaded"] == 2
-    assert out["files"] == ["ui/latest/mproof.css", "ui/latest/mproof.js"]
+    assert out["uploaded"] >= 10
+    assert "ui/latest/mproof.css" in out["files"]
+    assert "ui/latest/mproof.js" in out["files"]
+    assert "ui/latest/devices/iphone-pro.png" in out["files"]
     assert out["purged"] is True
     put_calls = [c for c in calls if c[:4] == ["cf", "r2", "objects", "put"]]
     purge_calls = [c for c in calls if c[:3] == ["cf", "cache", "purge"]]
-    assert len(put_calls) == 2
+    assert len(put_calls) == out["uploaded"]
     assert len(purge_calls) == 1
     assert "--zone" in purge_calls[0] and "example.com" in purge_calls[0]
 
@@ -211,11 +234,12 @@ def test_config_command_and_extract_feedback_json(tmp_path: Path, monkeypatch, c
     cfg = tmp_path / "user_config.json"
     monkeypatch.setenv("MPROOF_CONFIG", str(cfg))
     try:
-        main(["config", "--bucket", "my-proofs", "--public-url", "https://proofs.example.com", "--prefix", "mproof"])
+        main(["config", "--bucket", "my-proofs", "--public-url", "https://proofs.example.com", "--prefix", "mproof", "--device", "18 pro"])
     except SystemExit as exc:
         assert exc.code == 0
     cfg_out = json.loads(capsys.readouterr().out)
     assert cfg_out["config"]["r2_bucket"] == "my-proofs"
+    assert cfg_out["config"]["default_device"] == "18 pro"
     assert cfg.is_file()
 
     # Extract with inline --feedback-json and --crop (zero-download R2 review loop)

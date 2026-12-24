@@ -233,12 +233,25 @@ def compute_diff(
         return pct
 
 
+def describe_region(x_norm: float, y_norm: float) -> str:
+    """Return a coarse screen region hint (e.g. 'top-left', 'center', 'bottom-right')."""
+    x = max(0.0, min(1.0, x_norm))
+    y = max(0.0, min(1.0, y_norm))
+    vert = "top" if y < 0.25 else ("bottom" if y > 0.75 else "middle")
+    horiz = "left" if x < 0.35 else ("right" if x > 0.65 else "center")
+    if vert == "middle" and horiz == "center":
+        return "center"
+    if horiz == "center":
+        return vert
+    return f"{vert}-{horiz}"
+
+
 def crop_pin_patch(
     image_path: Path,
     x_norm: float,
     y_norm: float,
     out_path: Path,
-    size: int = 360,
+    size: int = 480,
 ) -> Path:
     with Image.open(image_path) as im:
         rgb = im.convert("RGB")
@@ -256,7 +269,7 @@ def crop_pin_patch(
         draw = ImageDraw.Draw(patch)
         px = cx - left
         py = cy - top
-        r = 14
+        r = 16
         draw.ellipse((px - r, py - r, px + r, py + r), outline=(239, 68, 68), width=3)
         draw.line((px - r - 6, py, px - 5, py), fill=(239, 68, 68), width=2)
         draw.line((px + 5, py, px + r + 6, py), fill=(239, 68, 68), width=2)
@@ -272,11 +285,12 @@ def crop_rect_patch(
     image_path: Path,
     rect: dict[str, float],
     out_path: Path,
-    pad: int = 40,
+    pad: int | None = None,
 ) -> Path:
     with Image.open(image_path) as im:
         rgb = im.convert("RGB")
         w, h = rgb.size
+        resolved_pad = pad if pad is not None else max(96, int(min(w, h) * 0.08))
         rx0 = int(max(0.0, min(1.0, float(rect["x"]))) * w)
         ry0 = int(max(0.0, min(1.0, float(rect["y"]))) * h)
         rx1 = int(max(0.0, min(1.0, float(rect["x"]) + float(rect["w"]))) * w)
@@ -286,10 +300,10 @@ def crop_rect_patch(
         if ry1 <= ry0:
             ry1 = min(h, ry0 + 1)
 
-        left = max(0, rx0 - pad)
-        top = max(0, ry0 - pad)
-        right = min(w, rx1 + pad)
-        bottom = min(h, ry1 + pad)
+        left = max(0, rx0 - resolved_pad)
+        top = max(0, ry0 - resolved_pad)
+        right = min(w, rx1 + resolved_pad)
+        bottom = min(h, ry1 + resolved_pad)
 
         patch = rgb.crop((left, top, right, bottom))
         draw = ImageDraw.Draw(patch)
@@ -299,4 +313,111 @@ def crop_rect_patch(
 
         out_path.parent.mkdir(parents=True, exist_ok=True)
         patch.save(out_path, format="PNG", optimize=True)
+    return out_path
+
+
+def build_crops_sheet(
+    crop_entries: list[dict[str, Any]],
+    out_path: Path,
+    cell_width: int = 560,
+    max_cell_height: int = 440,
+) -> Path | None:
+    """Stitch multiple feedback crops into a single labeled contact sheet for 1-read agent inspection."""
+    valid = [e for e in crop_entries if e.get("crop_path") and Path(e["crop_path"]).is_file()]
+    if len(valid) < 2:
+        return None
+
+    loaded: list[tuple[dict[str, Any], Image.Image]] = []
+    for entry in valid:
+        with Image.open(entry["crop_path"]) as im:
+            rgb = im.convert("RGB")
+            scale = min(1.0, cell_width / max(rgb.width, 1), max_cell_height / max(rgb.height, 1))
+            if scale < 1.0:
+                rgb = rgb.resize(
+                    (max(1, int(rgb.width * scale)), max(1, int(rgb.height * scale))),
+                    Image.Resampling.LANCZOS,
+                )
+            loaded.append((entry, rgb))
+
+    cols = 2
+    rows = math.ceil(len(loaded) / cols)
+    pad = 16
+    header_h = 56
+    inner_pad = 10
+    row_heights: list[int] = []
+    for r in range(rows):
+        row_items = loaded[r * cols : (r + 1) * cols]
+        row_heights.append(max(im.height for _, im in row_items) + inner_pad * 2)
+
+    total_w = pad + cols * (cell_width + pad)
+    total_h = pad + sum(header_h + rh + pad for rh in row_heights)
+    sheet = Image.new("RGB", (total_w, total_h), (15, 17, 21))
+    draw = ImageDraw.Draw(sheet)
+    title_font = _load_label_font(15)
+    sub_font = _load_label_font(13)
+    badge_font = _load_label_font(12)
+
+    y_cursor = pad
+    for r in range(rows):
+        rh = row_heights[r]
+        for c in range(cols):
+            idx = r * cols + c
+            if idx >= len(loaded):
+                break
+            entry, im = loaded[idx]
+            x = pad + c * (cell_width + pad)
+            y = y_cursor
+            card_bottom = y + header_h + rh
+
+            draw.rounded_rectangle(
+                (x, y, x + cell_width, card_bottom),
+                radius=10,
+                fill=(24, 28, 36),
+                outline=(44, 52, 68),
+                width=1,
+            )
+
+            tag = str(entry.get("tag", "fix")).lower()
+            id_text = f"#{entry.get('id', '?')}"
+            id_bg = (185, 28, 28) if tag == "fix" else (29, 78, 216)
+            id_bbox = draw.textbbox((0, 0), id_text, font=badge_font)
+            id_w = (id_bbox[2] - id_bbox[0]) + 14
+            draw.rounded_rectangle((x + 10, y + 8, x + 10 + id_w, y + 28), radius=6, fill=id_bg)
+            draw.text((x + 17, y + 11), id_text, fill=(255, 255, 255), font=badge_font)
+
+            right_cursor = x + cell_width - 10
+            region = str(entry.get("region", ""))
+            if region:
+                reg_bbox = draw.textbbox((0, 0), region, font=badge_font)
+                reg_w = (reg_bbox[2] - reg_bbox[0]) + 12
+                rx = right_cursor - reg_w
+                draw.rounded_rectangle(
+                    (rx, y + 8, right_cursor, y + 28),
+                    radius=6,
+                    fill=(38, 46, 62),
+                )
+                draw.text((rx + 6, y + 11), region, fill=(203, 213, 225), font=badge_font)
+                right_cursor = rx - 6
+
+            shot_label = str(entry.get("shot_id", ""))
+            avail_w = max(80, right_cursor - (x + 18 + id_w))
+            max_chars = max(12, int(avail_w / 8.5))
+            if len(shot_label) > max_chars:
+                shot_label = shot_label[: max_chars - 1] + "…"
+            draw.text((x + 18 + id_w, y + 10), shot_label, fill=(238, 241, 246), font=title_font)
+
+            note = " ".join(str(entry.get("note", "")).split())
+            note_max = max(20, int((cell_width - 24) / 7.5))
+            if len(note) > note_max:
+                note = note[: note_max - 1] + "…"
+            draw.text((x + 10, y + 34), note, fill=(148, 163, 184), font=sub_font)
+
+            paste_x = x + (cell_width - im.width) // 2
+            paste_y = y + header_h + (rh - im.height) // 2
+            sheet.paste(im, (paste_x, paste_y))
+
+        y_cursor += header_h + rh + pad
+
+    out_path.parent.mkdir(parents=True, exist_ok=True)
+    sheet.save(out_path, format="JPEG", quality=86, optimize=True)
     return out_path

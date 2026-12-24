@@ -6,10 +6,10 @@
 ## Project Layout
 - `src/mproof/cli.py` — stdlib `argparse` CLI (`capture`/`run`, `extract`, `publish`, `publish-ui`, `config`); compact JSON stdout only.
 - `src/mproof/simctl.py` — dynamic iOS Simulator UDID resolution, `9:41` status bar override, single-launch live variant switching, blank-screen/frame-settle checks, guaranteed state reset.
-- `src/mproof/imaging.py` — Pillow JPEG/PNG conversion, labeled contact-sheet stitching, status-bar-masked pixel diffing, pin & drag-rectangle cropping.
+- `src/mproof/imaging.py` — Pillow JPEG/PNG conversion, labeled contact-sheet and feedback `crops_sheet` stitching, status-bar-masked pixel diffing, scale-aware pin & drag-rectangle cropping.
 - `src/mproof/autoscale.py` — zero-config `git diff` + Swift type fan-out auto-tiering.
 - `src/mproof/html_bundle.py` — ~1 KB hosted-UI HTML stub (`MPROOF_UI_URL`, `schema_version: 1`), inline offline fallback, and stdlib `HTMLParser` section extractor (`#mproof-manifest`, `#mproof-feedback`).
-- `src/mproof/ui/` — decoupled static review UI (`mproof.css`, `mproof.js`), published independently via `mproof publish-ui`.
+- `src/mproof/ui/` — decoupled static review UI (`mproof.css`, `mproof.js`, `devices/*.png`), published independently via `mproof publish-ui`.
 - `src/mproof/remote.py` — `run-url` parsing and lazy asset caching under `.mproof/<run-id>/`.
 - `src/mproof/publish.py` — parallel Cloudflare R2 uploads via `cf r2 objects put`, plus automatic `cf cache purge` on `publish-ui` (`--zone` / `MPROOF_CF_ZONE` or inferred from `--public-url`).
 - `skills/mproof/SKILL.md` — companion agent skill.
@@ -31,8 +31,8 @@
 ## Done Criteria
 - Unit tests pass:
   `uv run pytest`
-- Editable global CLI works:
-  `mproof --help`
+- Non-editable global CLI works (avoid `-e` editable installs so sandboxed app workspaces can invoke `mproof`):
+  `uv tool install --force . && mproof --version`
 - When modifying `simctl.py`, `imaging.py`, `html_bundle.py`, or `cli.py` capture paths, run a quick live smoke test against a booted iOS Simulator and remove any temporary `.mproof/` output afterward.
 - When modifying `src/mproof/ui/*`, verify the rendered gallery (grid + lightbox + Save HTML) and run `mproof publish-ui` to publish the updated static UI bundle to Cloudflare R2 (`https://proofs.example.com/ui/latest`).
 

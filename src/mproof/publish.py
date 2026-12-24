@@ -11,7 +11,7 @@ from concurrent.futures import ThreadPoolExecutor, as_completed
 from pathlib import Path
 from typing import Any
 
-from mproof.html_bundle import ui_asset_paths
+from mproof.html_bundle import UI_DIR, ui_asset_paths
 
 CONTENT_TYPES = {
     ".html": "text/html; charset=utf-8",
@@ -168,16 +168,17 @@ def publish_ui(
     assets = ui_asset_paths()
     clean_prefix = prefix.strip("/")
 
+    rel_paths = [asset.relative_to(UI_DIR).as_posix() for asset in assets]
     uploaded: list[str] = []
-    with ThreadPoolExecutor(max_workers=len(assets)) as pool:
+    with ThreadPoolExecutor(max_workers=min(10, max(1, len(assets)))) as pool:
         futures = {
             pool.submit(
                 _upload_file,
                 bucket,
-                f"{clean_prefix}/{asset.name}" if clean_prefix else asset.name,
+                f"{clean_prefix}/{rel}" if clean_prefix else rel,
                 asset,
             ): asset
-            for asset in assets
+            for asset, rel in zip(assets, rel_paths, strict=True)
         }
         for future in as_completed(futures):
             uploaded.append(future.result())
@@ -190,7 +191,7 @@ def publish_ui(
     resolved_zone = zone or _infer_zone(public_url)
     purged = False
     if resolved_zone:
-        asset_urls = [f"{ui_url}/{asset.name}" for asset in assets]
+        asset_urls = [f"{ui_url}/{rel}" for rel in rel_paths]
         purged = purge_urls(asset_urls, resolved_zone)
 
     return {
